@@ -1,5 +1,9 @@
 # actionlint config: declare the custom (Blacksmith) self-hosted runner
-# labels used by the build matrix so the runner-label check passes.
+# labels used by the build matrix so the `runner-label` check passes. This
+# is the required exclusion for third-party (Blacksmith) runners:
+# actionlint's `runner-label` rule only knows GitHub-hosted labels, so the
+# Blacksmith labels would otherwise fail the lint. The custom runner labels
+# are intentional and match the runners configured in the repository.
 self-hosted-runner:
   labels:
     - blacksmith-4vcpu-ubuntu-2404
