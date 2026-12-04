@@ -871,7 +871,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn many_locked_keys_outlast_the_default_windows_quota() {
+    fn many_mlocked_keys_unlock_cleanly() {
         let mut held = Vec::new();
         for i in 0..128 {
             let mut g = GuardedAllocation::new(KEYBYTES).expect("alloc");
