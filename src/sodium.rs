@@ -2,8 +2,8 @@
 //! module in it.
 //!
 //! Containment rule: **this is the only module in the crate that may
-//! contain an `extern "C"` block (libc/POSIX/Win32 plumbing only — no
-//! libsodium), declare `unsafe`, or call into a foreign library.**
+//! contain an `extern "C"` block (libc/POSIX/Win32 plumbing only),
+//! declare `unsafe`, or call into a foreign library.**
 //! Everything else consumes the safe wrappers below as ordinary safe Rust,
 //! which keeps the audit surface for "is the boundary correct" to this one
 //! file. The crate root enforces the unsafe half of that rule with
@@ -11,14 +11,15 @@
 //!
 //! ## What replaced the former sodium dependency
 //!
-//! The libsodium dependency is gone. Its three jobs moved to three
-//! focused, modern crates — one job each, none of them the kitchen sink:
+//! The former all-in-one sodium dependency is gone. Its three jobs moved
+//! to three focused, modern crates — one job each, none of them the
+//! kitchen sink:
 //!
 //! - **AES-256-GCM** — RustCrypto `aes-gcm` (v0.11): the only cipher,
-//!   wire-identical to the libsodium construction it replaces (12-byte
+//!   wire-identical to the construction it replaces (12-byte
 //!   nonce, 16-byte tag, combined mode, AAD). NCC-audited. The startup
 //!   check still requires the hardware AES path (same fail-fast contract
-//!   as `crypto_aead_aes256gcm_is_available`).
+//!   as the check it replaces).
 //! - **Entropy** — `getrandom`: the only randomness source, bound to the
 //!   OS CSPRNG. Never mixed into the crypto math.
 //! - **Memory hardening** — `memguard-rs`: mlock/VirtualLock (no-swap)
@@ -119,8 +120,7 @@ mod ffi {
 }
 
 // ---------------------------------------------------------------------------
-// Windows page-locking budget (unchanged from the libsodium era: this is
-// Win32 plumbing, not libsodium).
+// Windows page-locking budget (unchanged: this is Win32 plumbing).
 // ---------------------------------------------------------------------------
 
 /// Raise the process working set so `VirtualLock` has quota for `len` more
@@ -232,7 +232,7 @@ pub enum SodiumError {
     /// The hardware AES-GCM path is not available on this CPU: the
     /// aes-gcm crate is compiled with the hardware backends, and this
     /// crate refuses to operate without them (same fail-fast contract as
-    /// the libsodium `crypto_aead_aes256gcm_is_available` check).
+    /// the `crypto_aead_aes256gcm_is_available` check it replaces).
     AesGcmUnavailable,
     /// AEAD tag verification failed: wrong key, nonce or AAD, or a
     /// corrupted/forged ciphertext. The output buffer was wiped.
@@ -341,8 +341,8 @@ impl Key {
 // ---------------------------------------------------------------------------
 
 /// The startup work is now internal to the crate (no foreign library to
-/// initialise); this type is kept for API compatibility with the libsodium
-/// era and always reports success.
+/// initialise); this type is kept for API compatibility and always reports
+/// success.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitStatus {
     /// First initialisation of the process.
@@ -377,7 +377,7 @@ pub fn check_sizes() -> Result<(), SodiumError> {
 /// Is the hardware AES-256-GCM path usable on this CPU?
 ///
 /// aes-gcm is compiled with the hardware backends; this runtime probe is
-/// the same fail-fast gate the libsodium `is_available` check provided:
+/// the same fail-fast gate as the check it replaces:
 /// PAXE refuses to operate without the hardware AES path.
 pub fn aes_gcm_available() -> bool {
     #[cfg(target_arch = "x86_64")]
@@ -528,8 +528,9 @@ pub fn random_nonce() -> Result<Nonce, SodiumError> {
 
 // ---------------------------------------------------------------------------
 // Secure memory: memguard-rs (mlock/VirtualLock) + internal volatile
-// memzero. Guard pages/canary from sodium_malloc are not reproduced; the
-// hardening contract that matters for keys (no swap, zeroize on drop) is.
+// memzero. Guard pages/canary from the former sodium allocator are not
+// reproduced; the hardening contract that matters for keys (no swap,
+// zeroize on drop) is.
 // ---------------------------------------------------------------------------
 
 /// A page-locked, zeroized-on-drop heap allocation. Callers see slices,

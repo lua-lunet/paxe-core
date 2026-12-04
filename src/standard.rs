@@ -497,8 +497,8 @@ mod tests {
         Epoch::new(bits).expect("test epochs are in range")
     }
 
-    /// Same skip pattern as sodium.rs: Debian trixie arm64 ships a
-    /// libsodium without the ARM crypto-extension path.
+    /// Same skip pattern as sodium.rs: some arm64 hosts lack the ARM
+    /// crypto-extension path.
     fn gcm_or_skip() -> bool {
         sodium::init().expect("init");
         if !sodium::aes_gcm_available() {

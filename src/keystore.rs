@@ -1,10 +1,11 @@
 //! The secure keystore: per-link key material held ONLY in
-//! libsodium guarded allocations, keyed by `(peer node id, epoch)`.
+//! guarded allocations, keyed by `(peer node id, epoch)`.
 //!
 //! - **Material lives only in guarded memory.** [`StoredKey`] owns a
-//!   [`sodium::GuardedAllocation`] (`sodium_malloc`: guard pages + canary),
-//!   explicitly `sodium_mlock`ed at install, and erased with
-//!   `sodium_memzero` on the way out. Key bytes are never on the stack,
+//!   [`sodium::GuardedAllocation`] — memguard-rs mlock/VirtualLock
+//!   (no-swap) with volatile zeroization on drop — explicitly locked at
+//!   install, and erased with `sodium::memzero` on the way out. Key bytes
+//!   are never on the stack,
 //!   never in a `Vec`, never in BSS. The constructor is the only way in
 //!   and it copies caller bytes straight into the guarded region.
 //! - **No copies can escape.** `StoredKey` is not `Copy` and not `Clone`,
@@ -59,31 +60,28 @@
 //! 3. **Shutdown** — dropping the `KeyStore` drops the map, which drops
 //!    every `StoredKey`.
 //!
-//! Every drop runs `sodium_memzero` over the material and then
-//! `sodium_free` (which itself zeroes, verifies the canary, unlocks and
-//! releases). BUT the crate is built `panic = "abort"`: on an abort,
+//! Every drop runs `sodium::memzero` over the material; the guarded
+//! allocation's own drop then zeroizes again and unlocks. BUT the crate
+//! is built `panic = "abort"`: on an abort,
 //! destructors do not run, so drop-ordering erasure cannot be the only
 //! protection. Crash-time protection is platform-specific:
 //!
-//! - **Swap:** `sodium_mlock` pins the guarded pages in RAM on every
-//!   supported platform; locked pages never reach swap.
+//! - **Swap:** `sodium::mlock` (memguard) pins the guarded pages in RAM on
+//!   every supported platform; locked pages never reach swap.
 //! - **Swap, Windows:** the lock budget there is not an rlimit but the
 //!   process minimum working set — 200KB by default, roughly 48 locked
 //!   pages for the whole process, one of which every stored key consumes.
 //!   `sodium::mlock` raises that budget on a quota refusal and retries,
 //!   so a node holding dozens of per-link keys still gets every one of
 //!   them locked instead of `MlockFailed` at some arbitrary key count.
-//! - **Core dumps, Linux:** libsodium's `sodium_mlock` sets
-//!   `MADV_DONTDUMP`, so the guarded pages are excluded from the kernel
-//!   core.
-//! - **Core dumps, macOS:** mlock gives NO exclusion — Darwin has no
-//!   `MADV_DONTDUMP`. The abort-time defence on Darwin is
-//!   `setrlimit(RLIMIT_CORE, 0)` at
-//!   `lunet_paxe_init` — the kernel then writes no core at all, so no
-//!   page, guarded or not, can disclose material through one. Default
-//!   on, with `LUNET_PAXE_ALLOW_CORE_DUMPS=1` as the documented
-//!   debugging opt-out (see lib.rs and PAXE.md "Security
-//!   Considerations").
+//! - **Core dumps:** mlock gives no exclusion on any platform (Linux's
+//!   `MADV_DONTDUMP` is not set by the memory-hardening layer). The
+//!   crash-time defence is process-wide: `setrlimit(RLIMIT_CORE, 0)`
+//!   at `lunet_paxe_init` (or `sodium::disable_core_dumps` on a Rust
+//!   host) — the kernel then writes no core at all, so no page, guarded
+//!   or not, can disclose material through one. Default on, with
+//!   `LUNET_PAXE_ALLOW_CORE_DUMPS=1` as the documented debugging
+//!   opt-out (see lib.rs and PAXE.md "Security Considerations").
 //!
 //! Drop erasure covers normal exit, clear and retirement; the
 //! platform-split mechanisms above cover the crash-without-destructors
@@ -183,7 +181,7 @@ impl From<SodiumError> for KeystoreError {
     }
 }
 
-/// One 32-byte per-link key held in a libsodium guarded allocation.
+/// One 32-byte per-link key held in a guarded allocation.
 ///
 /// Deliberately NOT `Copy`, NOT `Clone`, and with a redacted `Debug`:
 /// each is a way material otherwise leaks into unguarded memory (a copy
@@ -192,23 +190,22 @@ impl From<SodiumError> for KeystoreError {
 /// whose lifetime is tied to this key — an owned array can never be
 /// obtained, so nothing can move the material out of the guarded region.
 pub struct StoredKey {
-    /// Exactly `KEYBYTES` bytes of guarded, canaried, page-locked memory.
+    /// Exactly `KEYBYTES` bytes of guarded, page-locked memory.
     mem: GuardedAllocation,
 }
 
 impl StoredKey {
     /// Copy `material` into a fresh guarded allocation and lock its
-    /// pages. The explicit `mlock` is load-bearing even though
-    /// `sodium_malloc` locks implicitly: it makes lock failure a hard,
-    /// reportable error here rather than a silent best-effort, and locked
-    /// pages are what keep material out of swap on every platform and out
-    /// of core dumps ON LINUX (`MADV_DONTDUMP`). On macOS mlock excludes
-    /// nothing from cores — the core-dump defence there is the init-time
-    /// `RLIMIT_CORE` suppression. See the module docs for the
-    /// full platform split that survives `panic = "abort"`.
+    /// pages. The explicit `mlock` is load-bearing: it makes lock failure
+    /// a hard, reportable error here rather than a silent best-effort,
+    /// and locked pages are what keep material out of swap on every
+    /// platform; they give no core-dump exclusion anywhere, so the
+    /// crash-time defence is the init-time `RLIMIT_CORE` suppression. See
+    /// the module docs for the full platform split that survives
+    /// `panic = "abort"`.
     ///
-    /// On any failure the partial allocation is dropped — `sodium_free`
-    /// zeroes and releases it — so no error path leaks guarded memory.
+    /// On any failure the partial allocation is dropped — its destructor
+    /// zeroizes and unlocks — so no error path leaks guarded memory.
     pub fn new(material: &[u8; KEYBYTES]) -> Result<Self, SodiumError> {
         let mut mem = GuardedAllocation::new(KEYBYTES)?;
         // Lengths are compile-time equal, so this copy cannot panic.
@@ -237,10 +234,9 @@ impl fmt::Debug for StoredKey {
 impl Drop for StoredKey {
     fn drop(&mut self) {
         // Explicit erase on every drop path (clear, retirement, shutdown).
-        // The subsequent GuardedAllocation drop calls sodium_free, which
-        // zeroes AGAIN before unlocking and freeing — belt and braces,
-        // with the explicit pass guaranteeing the wipe even if the
-        // libsodium release behaviour ever changes.
+        // The subsequent GuardedAllocation drop zeroizes again before
+        // unlocking — belt and braces, with the explicit pass
+        // guaranteeing the wipe regardless of the allocator's drop.
         sodium::memzero(self.mem.as_mut_slice());
     }
 }
@@ -264,9 +260,9 @@ pub struct KeyStore {
 }
 
 impl KeyStore {
-    /// Create an empty store for node `local_id`. Initialises libsodium
-    /// (idempotent) so no later operation in this module can run against
-    /// an uninitialised library.
+    /// Create an empty store for node `local_id`. Runs `sodium::init()`
+    /// (idempotent, always succeeds) so the startup contract stays
+    /// uniform across entry points.
     pub fn new(local_id: u16) -> Result<Self, KeystoreError> {
         sodium::init()?;
         Ok(KeyStore {
@@ -374,15 +370,16 @@ impl KeyStore {
     /// untouched; that non-shadowing property is what makes rolling key
     /// changes possible.
     pub fn retire(&mut self, peer: u16, epoch: Epoch) -> bool {
-        // Removal drops the StoredKey: memzero + sodium_free. Erasure is
-        // scoped to exactly this slot by the map's key.
+        // Removal drops the StoredKey: memzero, then the guarded
+        // allocation's own zeroize-on-drop. Erasure is scoped to exactly
+        // this slot by the map's key.
         self.entries.remove(&(peer, epoch)).is_some()
     }
 
     /// Erase every key in the store (explicit-clear erasure path).
     pub fn clear(&mut self) {
-        // Dropping each value runs StoredKey::drop -> memzero, then
-        // sodium_free zeroes again and releases.
+        // Dropping each value runs StoredKey::drop -> memzero, then the
+        // guarded allocation zeroizes again on its own drop.
         self.entries.clear();
     }
 
@@ -401,19 +398,18 @@ impl KeyStore {
 // cdylib.
 //
 // ERASURE — what is asserted vs what is guaranteed by construction:
-// You cannot read freed guarded memory to prove it was zeroed (the guard
-// pages exist precisely to fault on such a read), so these tests do NOT
-// fake that claim. Asserted directly: the observable consequences of
-// erasure — retired/cleared/overwritten slots no longer resolve, the
-// surviving slots are byte-identical, the store shrinks, and `Debug`
-// output contains no material. Guaranteed by construction (and stated,
-// not tested): every removal path drops the `StoredKey`, whose
-// destructor runs `sodium_memzero` and then `sodium_free` (which zeroes
-// again); `sodium_mlock` keeps the pages out of swap on every platform
-// and out of core dumps on Linux (`MADV_DONTDUMP`) — and on macOS the
-// init-time `RLIMIT_CORE` suppression keeps the kernel from
-// writing a core at all. Those are the protections that survive
-// `panic = "abort"`; the module docs carry the full platform split.
+// You cannot read freed guarded memory to prove it was zeroed, so these
+// tests do NOT fake that claim. Asserted directly: the observable
+// consequences of erasure — retired/cleared/overwritten slots no longer
+// resolve, the surviving slots are byte-identical, the store shrinks,
+// and `Debug` output contains no material. Guaranteed by construction
+// (and stated, not tested): every removal path drops the `StoredKey`,
+// whose destructor runs `sodium::memzero`, and whose guarded allocation
+// zeroizes again on its own drop; the mlock keeps the pages out of swap
+// on every platform, and the init-time `RLIMIT_CORE` suppression keeps
+// the kernel from writing a core at all. Those are the protections that
+// survive `panic = "abort"`; the module docs carry the full platform
+// split.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -459,8 +455,8 @@ mod tests {
 
         // Asserted: the slot resolves to the NEW material and the store
         // did not grow. By construction (not asserted): the replaced
-        // StoredKey was dropped at install time, running memzero +
-        // sodium_free over the old bytes.
+        // StoredKey was dropped at install time, running memzero over the
+        // old bytes, followed by the guarded allocation's own zeroize.
         let k = ks.key_for_send(PEER, ep(1)).expect("lookup");
         assert!(ct_eq(k.expose(), &material(0xBB)));
         assert_eq!(ks.len(), 1);
@@ -658,8 +654,8 @@ mod tests {
 
         ks.clear();
         // Asserted: no slot resolves and the store is empty. By
-        // construction: every dropped StoredKey was memzero'd and
-        // sodium_free'd during the clear.
+        // construction: every dropped StoredKey was memzero'd, and its
+        // guarded allocation zeroized again on drop, during the clear.
         assert!(ks.is_empty());
         assert_eq!(ks.len(), 0);
         assert!(ks.key_for_send(PEER, ep(1)).is_none());
