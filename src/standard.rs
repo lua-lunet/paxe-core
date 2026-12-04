@@ -57,7 +57,7 @@
 //! recoverable, losing confidentiality and authenticity for those
 //! messages. Per-link keys make this matter MORE, not less: one link
 //! carries many frames under one key, so a repeated nonce on that link is
-//! a real exposure. Every nonce here comes from [`sodium::random_nonce`]
+//! a real exposure. Every nonce here comes from [`crypto::random_nonce`]
 //! (the CSPRNG wrapper) and from nowhere else — there is no code
 //! path that derives a nonce from a counter, a timestamp, or the payload.
 //! Twelve fresh random bytes per frame is what the protocol specifies; the
@@ -74,7 +74,7 @@
 //!
 //! - **Failure cannot destroy the input.** The frame is borrowed
 //!   immutably: after a tag failure the received datagram is byte-for-byte
-//!   intact, and the sodium wrapper wipes the would-be plaintext region of
+//!   intact, and the crypto wrapper wipes the would-be plaintext region of
 //!   the output buffer, so unverified plaintext can never escape and no
 //!   live buffer is clobbered by a forgery.
 //! - **No overlap boundary exists.** There is no relocation and therefore
@@ -99,27 +99,27 @@
 //! ## Boundary with DEK mode
 //!
 //! This module is standard mode ONLY. Seal always emits flags with the
-//! DEK bit 0; open rejects any frame whose DEK bit is set. Choosing the
-//! frames to the right open is the reusable-DEK dispatch layer — deliberately
+//! DEK bit 0; open rejects any frame whose DEK bit is set. Routing frames
+//! to the right open is the reusable-DEK dispatch layer — deliberately
 //! not here.
 
 use crate::codec::{self, Flags, Header, Mode, PREFIX_LEN};
+use crate::crypto::{self, CryptoError, Key, Nonce, ABYTES, KEYBYTES, NPUBBYTES};
 use crate::keystore::{Epoch, KeyStore};
-use crate::sodium::{self, Key, Nonce, SodiumError, ABYTES, KEYBYTES, NPUBBYTES};
 use crate::stats::{self, RejectReason};
 use std::error::Error;
 use std::fmt;
 
 /// Per-frame overhead of a standard frame: 9-byte prefix + 12-byte nonce +
-/// 16-byte tag = 37 (PAXE.md "Standard Frame").
+/// 16-byte tag = 37 (PAXE.md "Standard frame").
 pub const OVERHEAD: usize = PREFIX_LEN + NPUBBYTES + ABYTES;
 
-/// The largest possible UDP datagram (PAXE.md "Limits").
+/// The largest possible UDP datagram (65507 bytes, the UDP ceiling).
 pub const MAX_UDP_DATAGRAM: usize = 65507;
 
-/// Maximum standard-mode plaintext payload: 65507 − 37 = 65470 (PAXE.md
-/// "Limits"). Seal rejects anything larger with a reportable error, never
-/// a truncated length field.
+/// Maximum standard-mode plaintext payload: 65507 − 37 = 65470. Seal
+/// rejects anything larger with a reportable error, never a truncated
+/// length field.
 pub const MAX_PAYLOAD: usize = MAX_UDP_DATAGRAM - OVERHEAD;
 
 /// THE single AAD construction point for both directions — and, via
@@ -153,7 +153,7 @@ pub enum SealError {
     NoKey,
     /// The crypto boundary reported a condition its documentation says
     /// cannot happen. Kept so no path ever has to panic on the impossible.
-    Sodium(SodiumError),
+    Crypto(CryptoError),
 }
 
 impl fmt::Display for SealError {
@@ -170,16 +170,16 @@ impl fmt::Display for SealError {
             SealError::NoKey => {
                 write!(f, "no key installed for the destination peer and epoch")
             }
-            SealError::Sodium(e) => write!(f, "crypto boundary failure: {e}"),
+            SealError::Crypto(e) => write!(f, "crypto boundary failure: {e}"),
         }
     }
 }
 
 impl Error for SealError {}
 
-impl From<SodiumError> for SealError {
-    fn from(e: SodiumError) -> Self {
-        SealError::Sodium(e)
+impl From<CryptoError> for SealError {
+    fn from(e: CryptoError) -> Self {
+        SealError::Crypto(e)
     }
 }
 
@@ -234,7 +234,7 @@ pub fn seal(
     // of the work lives in [`seal_core`], parameterised on the nonce, so
     // that the `#[cfg(test)]` seam below can reach the identical code path
     // with a supplied nonce while non-test builds contain no such entry.
-    let nonce = sodium::random_nonce()?;
+    let nonce = crypto::random_nonce()?;
     seal_core(store, to_id, channel, epoch, payload, &nonce, out)
 }
 
@@ -254,7 +254,7 @@ fn seal_core(
     nonce: &Nonce,
     out: &mut [u8],
 ) -> Result<usize, SealError> {
-    // Length gate FIRST (module docs, PAXE.md "Limits"): oversized is a
+    // Length gate FIRST (module docs): oversized is a
     // reportable error, never a truncated length field. Because of this
     // check the u16 cast below cannot truncate: MAX_PAYLOAD = 65470 < 65536.
     if payload.len() > MAX_PAYLOAD {
@@ -279,7 +279,7 @@ fn seal_core(
     let key_bytes: &[u8; KEYBYTES] = stored
         .expose()
         .try_into()
-        .map_err(|_| SealError::Sodium(SodiumError::Internal))?;
+        .map_err(|_| SealError::Crypto(CryptoError::Internal))?;
     let key = Key::from_borrowed(key_bytes);
     let header = Header {
         from_id: store.local_id(),
@@ -306,10 +306,10 @@ fn seal_core(
     // The AAD is borrowed from the prefix region of the frame being
     // built — the single construction point shared with open. The borrow
     // is of `prefix`, which IS the first 9 bytes of the frame buffer.
-    let aad = frame_aad(prefix).ok_or(SealError::Sodium(SodiumError::Internal))?;
+    let aad = frame_aad(prefix).ok_or(SealError::Crypto(CryptoError::Internal))?;
     // ct_slot is exactly payload.len() + ABYTES by the splits above, so
     // the wrapper's length preconditions hold by construction.
-    sodium::aead_encrypt(key, nonce, aad, payload, ct_slot)?;
+    crypto::aead_encrypt(key, nonce, aad, payload, ct_slot)?;
     Ok(frame_len)
 }
 
@@ -325,7 +325,7 @@ fn seal_core(
 ///
 /// Decryption uses a separate output buffer:
 /// `frame` is borrowed immutably and is intact after any failure, and on
-/// tag failure the sodium wrapper wipes the would-be plaintext region of
+/// tag failure the crypto wrapper wipes the would-be plaintext region of
 /// `out`. A too-small `out` surfaces from the wrapper as InvalidLength and
 /// maps to the same opaque rejection as everything else.
 pub fn open(
@@ -398,7 +398,7 @@ pub fn open(
     let key = Key::from_borrowed(key_bytes);
 
     // Frame geometry, fixed by the gates above: 9-byte prefix ‖ 12-byte
-    // nonce ‖ declared + 16 bytes of ciphertext-and-tag. Every get() is
+    // nonce ‖ ciphertext + 16-byte tag. Every get() is
     // in bounds by construction (frame.len() == declared + 37 >= 37), and
     // each is mapped anyway, so no path can panic.
     let aad = frame_aad(frame).ok_or(OpenError::Rejected)?;
@@ -411,9 +411,9 @@ pub fn open(
         .get(PREFIX_LEN + NPUBBYTES..)
         .ok_or(OpenError::Rejected)?;
 
-    let payload_len = match sodium::aead_decrypt(key, &nonce, aad, ciphertext, out) {
+    let payload_len = match crypto::aead_decrypt(key, &nonce, aad, ciphertext, out) {
         Ok(n) => n,
-        Err(SodiumError::AuthFailed) => {
+        Err(CryptoError::AuthFailed) => {
             stats::record_reject(RejectReason::AuthFailed);
             return Err(OpenError::Rejected);
         }
@@ -497,11 +497,11 @@ mod tests {
         Epoch::new(bits).expect("test epochs are in range")
     }
 
-    /// Same skip pattern as sodium.rs: some arm64 hosts lack the ARM
+    /// Same skip pattern as crypto.rs: some arm64 hosts lack the ARM
     /// crypto-extension path.
     fn gcm_or_skip() -> bool {
-        sodium::init().expect("init");
-        if !sodium::aes_gcm_available() {
+        crypto::init().expect("init");
+        if !crypto::aes_gcm_available() {
             eprintln!("skipping: AES-256-GCM hardware path unavailable");
             return false;
         }
@@ -941,7 +941,7 @@ mod tests {
         }
         // The separate-output decision's payoff: a forgery destroys
         // nothing. The input frame is borrowed immutably and must be
-        // byte-identical after the failure; the sodium wrapper wipes the
+        // byte-identical after the failure; the crypto wrapper wipes the
         // would-be plaintext region of the output buffer, so unverified
         // plaintext never escapes.
         let ks = loopback_store(0x77);

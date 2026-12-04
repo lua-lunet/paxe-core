@@ -2,9 +2,9 @@
 //! guarded allocations, keyed by `(peer node id, epoch)`.
 //!
 //! - **Material lives only in guarded memory.** [`StoredKey`] owns a
-//!   [`sodium::GuardedAllocation`] — memguard-rs mlock/VirtualLock
+//!   [`crypto::GuardedAllocation`] — direct mlock/VirtualLock FFI
 //!   (no-swap) with volatile zeroization on drop — explicitly locked at
-//!   install, and erased with `sodium::memzero` on the way out. Key bytes
+//!   install, and erased with `crypto::memzero` on the way out. Key bytes
 //!   are never on the stack,
 //!   never in a `Vec`, never in BSS. The constructor is the only way in
 //!   and it copies caller bytes straight into the guarded region.
@@ -21,7 +21,7 @@
 //! ## Addressing: `(peer, epoch)`, and the send/receive asymmetry
 //!
 //! Keys are per LINK (per unordered node pair; see PAXE.md "Key
-//! Management"), so the store is indexed by the peer — the OTHER end of
+//! handling"), so the store is indexed by the peer — the OTHER end of
 //! the link — plus a 5-bit epoch. The local node id is configured once at
 //! [`KeyStore::new`] and is implicit in every entry; it is not part of the
 //! key. Which header field supplies the peer differs by direction, and
@@ -40,14 +40,14 @@
 //!
 //! ## Capacity bound
 //!
-//! [`MAX_ENTRIES`] = 1024, explicit and documented (PAXE.md "Key
-//! Management"). That covers a 512-node cluster mid-rotation (two live
+//! [`MAX_ENTRIES`] = 1024, explicit and documented in the module docs.
+//! That covers a 512-node cluster mid-rotation (two live
 //! epochs per peer) or 32 peers holding all 32 epochs each. The bound
 //! also caps wired memory: each entry is one guarded allocation (~one
 //! locked page), so a full store pins roughly 4 MiB of RAM. Exceeding the
 //! bound is [`KeystoreError::Full`]. OS lock limits (RLIMIT_MEMLOCK) can
 //! bite first; that surfaces as
-//! [`KeystoreError::Sodium`], equally explicit.
+//! [`KeystoreError::Crypto`], equally explicit.
 //!
 //! ## Erasure: three paths, plus what survives `panic = "abort"`
 //!
@@ -60,28 +60,28 @@
 //! 3. **Shutdown** — dropping the `KeyStore` drops the map, which drops
 //!    every `StoredKey`.
 //!
-//! Every drop runs `sodium::memzero` over the material; the guarded
+//! Every drop runs `crypto::memzero` over the material; the guarded
 //! allocation's own drop then zeroizes again and unlocks. BUT the crate
 //! is built `panic = "abort"`: on an abort,
 //! destructors do not run, so drop-ordering erasure cannot be the only
 //! protection. Crash-time protection is platform-specific:
 //!
-//! - **Swap:** `sodium::mlock` (memguard) pins the guarded pages in RAM on
+//! - **Swap:** `crypto::mlock` (direct FFI) pins the guarded pages in RAM on
 //!   every supported platform; locked pages never reach swap.
 //! - **Swap, Windows:** the lock budget there is not an rlimit but the
 //!   process minimum working set — 200KB by default, roughly 48 locked
 //!   pages for the whole process, one of which every stored key consumes.
-//!   `sodium::mlock` raises that budget on a quota refusal and retries,
+//!   `crypto::mlock` raises that budget on a quota refusal and retries,
 //!   so a node holding dozens of per-link keys still gets every one of
 //!   them locked instead of `MlockFailed` at some arbitrary key count.
 //! - **Core dumps:** mlock gives no exclusion on any platform (Linux's
 //!   `MADV_DONTDUMP` is not set by the memory-hardening layer). The
 //!   crash-time defence is process-wide: `setrlimit(RLIMIT_CORE, 0)`
-//!   at `lunet_paxe_init` (or `sodium::disable_core_dumps` on a Rust
+//!   at `lunet_paxe_init` (or `crypto::disable_core_dumps` on a Rust
 //!   host) — the kernel then writes no core at all, so no page, guarded
 //!   or not, can disclose material through one. Default on, with
 //!   `LUNET_PAXE_ALLOW_CORE_DUMPS=1` as the documented debugging
-//!   opt-out (see lib.rs and PAXE.md "Security Considerations").
+//!   opt-out (see lib.rs and PAXE.md "Key handling").
 //!
 //! Drop erasure covers normal exit, clear and retirement; the
 //! platform-split mechanisms above cover the crash-without-destructors
@@ -106,7 +106,7 @@
 //! synchronise externally (e.g. wrap the whole store in a `Mutex`) — that
 //! is the public constraint.
 
-use crate::sodium::{self, GuardedAllocation, SodiumError, KEYBYTES};
+use crate::crypto::{self, CryptoError, GuardedAllocation, KEYBYTES};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -154,8 +154,8 @@ pub enum KeystoreError {
     /// existing slot at capacity is allowed (it does not grow the store).
     Full,
     /// The guarded allocation or its `mlock` failed (typically
-    /// RLIMIT_MEMLOCK). Wrapped from the sodium boundary.
-    Sodium(SodiumError),
+    /// RLIMIT_MEMLOCK). Wrapped from the crypto boundary.
+    Crypto(CryptoError),
 }
 
 impl fmt::Display for KeystoreError {
@@ -168,16 +168,16 @@ impl fmt::Display for KeystoreError {
                 f,
                 "keystore at capacity ({MAX_ENTRIES} entries); retire an epoch before installing more"
             ),
-            KeystoreError::Sodium(e) => write!(f, "secure-memory failure: {e}"),
+            KeystoreError::Crypto(e) => write!(f, "secure-memory failure: {e}"),
         }
     }
 }
 
 impl Error for KeystoreError {}
 
-impl From<SodiumError> for KeystoreError {
-    fn from(e: SodiumError) -> Self {
-        KeystoreError::Sodium(e)
+impl From<CryptoError> for KeystoreError {
+    fn from(e: CryptoError) -> Self {
+        KeystoreError::Crypto(e)
     }
 }
 
@@ -206,11 +206,11 @@ impl StoredKey {
     ///
     /// On any failure the partial allocation is dropped — its destructor
     /// zeroizes and unlocks — so no error path leaks guarded memory.
-    pub fn new(material: &[u8; KEYBYTES]) -> Result<Self, SodiumError> {
+    pub fn new(material: &[u8; KEYBYTES]) -> Result<Self, CryptoError> {
         let mut mem = GuardedAllocation::new(KEYBYTES)?;
         // Lengths are compile-time equal, so this copy cannot panic.
         mem.as_mut_slice().copy_from_slice(material);
-        sodium::mlock(mem.as_mut_slice())?;
+        crypto::mlock(mem.as_mut_slice())?;
         Ok(StoredKey { mem })
     }
 
@@ -237,7 +237,7 @@ impl Drop for StoredKey {
         // The subsequent GuardedAllocation drop zeroizes again before
         // unlocking — belt and braces, with the explicit pass
         // guaranteeing the wipe regardless of the allocator's drop.
-        sodium::memzero(self.mem.as_mut_slice());
+        crypto::memzero(self.mem.as_mut_slice());
     }
 }
 
@@ -260,11 +260,11 @@ pub struct KeyStore {
 }
 
 impl KeyStore {
-    /// Create an empty store for node `local_id`. Runs `sodium::init()`
+    /// Create an empty store for node `local_id`. Runs `crypto::init()`
     /// (idempotent, always succeeds) so the startup contract stays
     /// uniform across entry points.
     pub fn new(local_id: u16) -> Result<Self, KeystoreError> {
-        sodium::init()?;
+        crypto::init()?;
         Ok(KeyStore {
             local_id,
             entries: BTreeMap::new(),
@@ -335,7 +335,8 @@ impl KeyStore {
     /// happens AT INSTALL, because the newest epoch is always the current
     /// send epoch; "retire the old epoch" then removes the superseded
     /// key. Numeric epochs are the rotation ordering, so highest ==
-    /// newest by convention (documented in PAXE.md "Lua API"). The
+    /// newest by convention (the numeric ordering is the rotation
+    /// ordering). The
     /// Lua-facing seal takes no epoch parameter precisely so
     /// this rule is the only selection on the send path.
     ///
@@ -404,7 +405,7 @@ impl KeyStore {
 // resolve, the surviving slots are byte-identical, the store shrinks,
 // and `Debug` output contains no material. Guaranteed by construction
 // (and stated, not tested): every removal path drops the `StoredKey`,
-// whose destructor runs `sodium::memzero`, and whose guarded allocation
+// whose destructor runs `crypto::memzero`, and whose guarded allocation
 // zeroizes again on its own drop; the mlock keeps the pages out of swap
 // on every platform, and the init-time `RLIMIT_CORE` suppression keeps
 // the kernel from writing a core at all. Those are the protections that
@@ -415,7 +416,7 @@ impl KeyStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sodium::ct_eq;
+    use crate::crypto::ct_eq;
 
     const LOCAL: u16 = 100;
     const PEER: u16 = 200;
@@ -506,11 +507,11 @@ mod tests {
             // Distinct slots: peers 0..MAX_ENTRIES under epoch 0.
             match ks.install(i as u16, ep(0), &material(0x5A)) {
                 Ok(()) => installed += 1,
-                Err(KeystoreError::Sodium(e)) => {
+                Err(KeystoreError::Crypto(e)) => {
                     // Environment limit (e.g. RLIMIT_MEMLOCK in a locked
                     // down container), not a code defect: a full store
                     // pins ~4 MiB of wired memory. Same skip pattern as
-                    // the AES-GCM hardware-availability tests in sodium.rs.
+                    // the AES-GCM hardware-availability tests in crypto.rs.
                     eprintln!(
                         "skipping capacity test at {installed} entries: \
                          OS refused more locked memory: {e}"

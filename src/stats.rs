@@ -41,7 +41,7 @@
 //!
 //! - **Unconfigured receiver** (open before set_local_id): the module is
 //!   not running PAXE at all; the frame is dropped untallied.
-//! - **Impossible internal results** (`OpenError::Sodium`, the mapped
+//! - **Impossible internal results** (`OpenError::Crypto`, the mapped
 //!   unreachable arms): not wire conditions, so no reason counter fits,
 //!   and rx_total is not taken either. They cannot occur in practice;
 //!   counting them as any real reason would falsify the counters.
@@ -652,7 +652,7 @@ mod tests {
             }
         }
         let bits = LOGGED.with(|m| m.get());
-        assert_eq!(bits, (1u64 << RejectReason::COUNT) - 1, "all eight bits");
+        assert_eq!(bits, (1u64 << RejectReason::COUNT) - 1, "all seven bits");
 
         // Reset scope: entering log_once starts a fresh window...
         set_policy(FailPolicy::LogOnce);

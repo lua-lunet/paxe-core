@@ -1,0 +1,14 @@
+# actionlint config.
+#
+# Excluded rule: [runner-label] — "label \"blacksmith-...\" is unknown"
+# (the build matrix runs on third-party, self-hosted Blacksmith runners;
+# actionlint only knows GitHub-hosted labels).
+#
+# Mechanism: actionlint has no inline-ignore comments (upstream v1.x).
+# The documented exclusion for custom self-hosted runner labels is to
+# declare them here; `self-hosted-runner.labels` is read from this file
+# whenever actionlint runs over .github/workflows.
+self-hosted-runner:
+  labels:
+    - blacksmith-4vcpu-ubuntu-2404
+    - blacksmith-4vcpu-ubuntu-2404-arm

@@ -77,14 +77,15 @@ surfaces immediately, with a named cause, before any traffic flows.
 
 ## Dependencies
 
-Three focused crates, each with one job. `aes-gcm` (RustCrypto) is the only
+Two focused crates, each with one job. `aes-gcm` (RustCrypto) is the only
 cipher — AES-256-GCM, wire-identical to the construction it replaces.
 `getrandom` is the only entropy source (OS CSPRNG), used for nonces and
-DEKs. `memguard-rs` provides memory hardening: mlock/VirtualLock (no-swap)
-and volatile zeroization on drop. No `libc`, no `zeroize`, no `subtle`: key
-zeroization is internal and volatile, and the only secret comparison is
-inside the AEAD. The demo binary holds the same line: its STOMP and UDP
-transports are `std::net` and `std::thread` only.
+DEKs. Memory hardening (mlock/VirtualLock no-swap, volatile zeroization on
+drop) is implemented directly in the crypto boundary module via a small FFI
+block. No `libc`, no `zeroize`, no `subtle`: key zeroization is internal
+and volatile, and the only secret comparison is inside the AEAD. The demo
+binary holds the same line: its STOMP and UDP transports are `std::net`
+and `std::thread` only.
 
 ## Building
 
