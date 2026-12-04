@@ -22,14 +22,12 @@
 //!   as the check it replaces).
 //! - **Entropy** — `getrandom`: the only randomness source, bound to the
 //!   OS CSPRNG. Never mixed into the crypto math.
-//! - **Memory hardening** — `memguard-rs`: mlock/VirtualLock (no-swap)
-//!   and volatile zeroization, vendored so the Windows/macOS/Linux ×
-//!   x86/arm64 matrix is not hand-rolled. Zeroization of transient
-//!   buffers is an internal `write_volatile` loop (`memzero`) — the
-//!   `zeroize` crate is not needed because memguard-rs already zeroizes
-//!   its own allocations on drop, and `subtle` is not needed because the
-//!   only secret comparison is the AEAD tag check inside aes-gcm
-//!   (constant-time); `ct_eq` exists for the test surface.
+//! - **Memory hardening** — direct `mlock`/`VirtualLock` FFI inside this
+//!   module (no-swap) plus an internal volatile `write_volatile` loop
+//!   (`memzero`) for transient buffers — the `zeroize` crate is not
+//!   needed, and `subtle` is not needed because the only secret
+//!   comparison is the AEAD tag check inside aes-gcm (constant-time);
+//!   `ct_eq` exists for the test surface.
 //!
 //! Wrapper discipline (unchanged):
 //! - No caller ever touches a raw pointer: keys, nonces and tags are
@@ -54,7 +52,7 @@ use std::error::Error;
 use std::fmt;
 use std::os::raw::c_int;
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 use std::os::raw::c_void;
 
 /// AES-256-GCM key size in bytes.
@@ -73,7 +71,7 @@ pub const ABYTES: usize = 16;
 mod ffi {
     use super::c_int;
 
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     use super::c_void;
 
     extern "C" {
@@ -96,6 +94,19 @@ mod ffi {
         /// limit as an unprivileged process — this crate never does that.
         #[cfg(all(unix, target_pointer_width = "64"))]
         pub fn setrlimit(resource: c_int, rlim: *const super::RLimit) -> c_int;
+
+        /// CONTRACT (POSIX.1-2001, `<sys/mman.h>`): lock the pages covering
+        /// `[addr, addr + len)` in RAM (not swappable). Returns 0 on
+        /// success, -1 with errno set (typically EPERM/EAGAIN when the
+        /// process exceeds its `RLIMIT_MEMLOCK`).
+        #[cfg(unix)]
+        pub fn mlock(addr: *const c_void, len: usize) -> c_int;
+
+        /// CONTRACT (POSIX.1-2001, `<sys/mman.h>`): unlock the pages
+        /// covering `[addr, addr + len)`. Returns 0 on success, -1 with
+        /// errno set.
+        #[cfg(unix)]
+        pub fn munlock(addr: *const c_void, len: usize) -> c_int;
     }
 
     // kernel32, not a crypto library: declared here because this module is
@@ -122,6 +133,11 @@ mod ffi {
             minimum: usize,
             maximum: usize,
         ) -> c_int;
+
+        /// CONTRACT (Win32, memoryapi.h): locks the pages in the range
+        /// `[lpAddress, lpAddress + dwSize)` into the process working set.
+        /// Returns non-zero on success.
+        pub fn VirtualLock(lpAddress: *mut c_void, dwSize: usize) -> c_int;
 
         /// CONTRACT (Win32, memoryapi.h): unlocks the pages in the range
         /// `[lpAddress, lpAddress + dwSize)`. Returns non-zero on success;
@@ -248,7 +264,7 @@ pub enum CryptoError {
     /// The hardware AES-GCM path is not available on this CPU: the
     /// aes-gcm crate is compiled with the hardware backends, and this
     /// crate refuses to operate without them (same fail-fast contract as
-    /// the `crypto_aead_aes256gcm_is_available` check it replaces).
+    /// the hardware-availability check it replaces).
     AesGcmUnavailable,
     /// AEAD tag verification failed: wrong key, nonce or AAD, or a
     /// corrupted/forged ciphertext. The output buffer was wiped.
@@ -368,7 +384,7 @@ pub enum InitStatus {
 }
 
 /// Initialise the crypto boundary. No foreign library needs initialising
-/// (getrandom/aes-gcm/memguard-rs are self-contained), so this is a
+/// (getrandom/aes-gcm are self-contained), so this is a
 /// successful no-op kept for call-site compatibility.
 pub fn init() -> Result<InitStatus, CryptoError> {
     Ok(InitStatus::Fresh)
@@ -376,11 +392,7 @@ pub fn init() -> Result<InitStatus, CryptoError> {
 
 /// A short version string describing the crypto backend.
 pub fn version_string() -> &'static str {
-    concat!(
-        "aes-gcm ",
-        env!("CARGO_PKG_VERSION"),
-        " / getrandom / memguard-rs"
-    )
+    concat!("aes-gcm ", env!("CARGO_PKG_VERSION"), " / getrandom")
 }
 
 /// Startup ABI check: sizes are compile-time constants of the types used,
@@ -520,7 +532,7 @@ pub fn aead_decrypt(
 /// Fill `buf` with CSPRNG bytes. The only randomness source in the crate.
 /// Failure is a reportable environment condition, never a panic and never
 /// a silent zero-fill.
-pub fn randombytes_fill(buf: &mut [u8]) -> Result<(), CryptoError> {
+pub fn fill_random(buf: &mut [u8]) -> Result<(), CryptoError> {
     if buf.is_empty() {
         return Ok(());
     }
@@ -530,7 +542,7 @@ pub fn randombytes_fill(buf: &mut [u8]) -> Result<(), CryptoError> {
 /// A fresh 32-byte key (e.g. a per-datagram DEK) from the CSPRNG.
 pub fn random_key() -> Result<Key, CryptoError> {
     let mut k = Key([0u8; KEYBYTES]);
-    randombytes_fill(k.as_mut_bytes())?;
+    fill_random(k.as_mut_bytes())?;
     Ok(k)
 }
 
@@ -538,12 +550,12 @@ pub fn random_key() -> Result<Key, CryptoError> {
 /// come from the CSPRNG.
 pub fn random_nonce() -> Result<Nonce, CryptoError> {
     let mut n = Nonce([0u8; NPUBBYTES]);
-    randombytes_fill(n.as_mut_bytes())?;
+    fill_random(n.as_mut_bytes())?;
     Ok(n)
 }
 
 // ---------------------------------------------------------------------------
-// Secure memory: memguard-rs (mlock/VirtualLock) + internal volatile
+// Secure memory: direct mlock/VirtualLock FFI + internal volatile
 // memzero. Guard pages/canary from the former allocator are not
 // reproduced; the hardening contract that matters for keys (no swap,
 // zeroize on drop) is.
@@ -589,7 +601,10 @@ impl Drop for GuardedAllocation {
         if self.locked {
             // SAFETY: addr/len match the earlier successful lock; the
             // region is valid. Failure is ignored (unlock is best-effort).
-            let _ = unsafe { memguard_rs::mlock::unlock(self.buf.as_ptr(), self.buf.len()) };
+            #[cfg(unix)]
+            let _ = unsafe { ffi::munlock(self.buf.as_ptr() as *const c_void, self.buf.len()) };
+            #[cfg(windows)]
+            let _ = win_unlock(&mut self.buf);
         }
         memzero(&mut self.buf);
     }
@@ -612,10 +627,24 @@ pub fn mlock(buf: &mut [u8]) -> Result<(), CryptoError> {
     Err(CryptoError::MlockFailed)
 }
 
-/// One memguard mlock attempt: true on success.
+/// One mlock attempt: true on success.
 fn try_mlock(buf: &mut [u8]) -> bool {
-    // SAFETY: buf is a valid, writable region of `buf.len()` bytes.
-    unsafe { memguard_rs::mlock::lock(buf.as_ptr(), buf.len()).is_ok() }
+    #[cfg(unix)]
+    {
+        // SAFETY: buf is a valid, writable region of `buf.len()` bytes.
+        let rc = unsafe { ffi::mlock(buf.as_ptr() as *const c_void, buf.len()) };
+        rc == 0
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: as above.
+        let rc = unsafe { ffi::VirtualLock(buf.as_ptr() as *mut c_void, buf.len()) };
+        rc != 0
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
 }
 
 /// Zero `buf` and then unlock its pages (erase-then-unlock ordering).
@@ -639,8 +668,10 @@ pub fn munlock(buf: &mut [u8]) -> Result<(), CryptoError> {
     #[cfg(not(windows))]
     {
         // SAFETY: addr/len match an earlier successful lock.
-        unsafe { memguard_rs::mlock::unlock(buf.as_ptr(), buf.len()) }
-            .map_err(|_| CryptoError::MunlockFailed)
+        if unsafe { ffi::munlock(buf.as_ptr() as *const c_void, buf.len()) } != 0 {
+            return Err(CryptoError::MunlockFailed);
+        }
+        Ok(())
     }
 }
 
@@ -835,9 +866,9 @@ mod tests {
         let k = random_key().expect("key");
         assert!(!ct_eq(k.as_bytes(), &[0u8; KEYBYTES]));
         let mut buf = [0u8; 64];
-        randombytes_fill(&mut buf).expect("fill");
+        fill_random(&mut buf).expect("fill");
         assert!(!ct_eq(&buf, &[0u8; 64]));
-        randombytes_fill(&mut []).expect("empty fill is a no-op");
+        fill_random(&mut []).expect("empty fill is a no-op");
     }
 
     #[test]

@@ -62,18 +62,19 @@ ffi-canary = []
 #   fail-fast contract is unchanged).
 # - `getrandom`: the ONLY entropy source (system CSPRNG via the OS). Used
 #   for nonces and DEKs; never mixed into the crypto math.
-# - `memguard-rs`: memory hardening — mlock/VirtualLock (no-swap) and
-#   volatile zeroization on drop, vendored so the Windows/macOS/Linux ×
-#   x86/arm64 platform matrix is not hand-rolled.
 #
-# No `libc`, no `zeroize` crate, no `subtle` crate: the key material
-# zeroization is internal and volatile (memzero), and the only secret
-# comparison is inside the AEAD (constant-time), so no standalone
-# constant-time compare dependency is needed.
+# Memory hardening (mlock/VirtualLock no-swap + volatile zeroization on
+# drop) is implemented directly in src/crypto.rs via a small FFI block;
+# there is no third-party dependency for it.
+#
+# No `libc` dependency of our own, no `zeroize` crate, no `subtle`
+# crate: the key material zeroization is internal and volatile
+# (memzero), and the only secret comparison is inside the AEAD
+# (constant-time), so no standalone constant-time compare dependency is
+# needed.
 [dependencies]
 aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
 getrandom = "0.4"
-memguard-rs = "0.1"
 
 [dev-dependencies]
 

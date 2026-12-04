@@ -44,10 +44,11 @@
 //!
 //! Three crate dependencies, each with one job: `aes-gcm` (RustCrypto)
 //! for AES-256-GCM, `getrandom` for CSPRNG entropy (nonces and DEKs),
-//! and `memguard-rs` for memory hardening (mlock/VirtualLock, volatile
-//! zeroization). No `libc`, no `zeroize`, no `subtle`: key zeroization is
-//! internal and volatile (crypto::memzero), and the only secret
-//! comparison is inside the AEAD. See README.md for the full contract.
+//! and direct mlock/VirtualLock FFI for memory hardening (no-swap,
+//! volatile zeroization). No `libc`, no `zeroize`, no `subtle`: key
+//! zeroization is internal and volatile (crypto::memzero), and the only
+//! secret comparison is inside the AEAD. See README.md for the full
+//! contract.
 //!
 //! Guarded, locked, reliably-zeroed key storage
 //! ([`crypto::GuardedAllocation`]) is exactly where sysadmin-injected

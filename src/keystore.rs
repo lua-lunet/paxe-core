@@ -2,7 +2,7 @@
 //! guarded allocations, keyed by `(peer node id, epoch)`.
 //!
 //! - **Material lives only in guarded memory.** [`StoredKey`] owns a
-//!   [`crypto::GuardedAllocation`] — memguard-rs mlock/VirtualLock
+//!   [`crypto::GuardedAllocation`] — direct mlock/VirtualLock FFI
 //!   (no-swap) with volatile zeroization on drop — explicitly locked at
 //!   install, and erased with `crypto::memzero` on the way out. Key bytes
 //!   are never on the stack,
@@ -66,7 +66,7 @@
 //! destructors do not run, so drop-ordering erasure cannot be the only
 //! protection. Crash-time protection is platform-specific:
 //!
-//! - **Swap:** `crypto::mlock` (memguard) pins the guarded pages in RAM on
+//! - **Swap:** `crypto::mlock` (direct FFI) pins the guarded pages in RAM on
 //!   every supported platform; locked pages never reach swap.
 //! - **Swap, Windows:** the lock budget there is not an rlimit but the
 //!   process minimum working set — 200KB by default, roughly 48 locked
