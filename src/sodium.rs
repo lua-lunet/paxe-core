@@ -122,6 +122,16 @@ mod ffi {
             minimum: usize,
             maximum: usize,
         ) -> c_int;
+
+        /// CONTRACT (Win32, memoryapi.h): unlocks the pages in the range
+        /// `[lpAddress, lpAddress + dwSize)`. Returns non-zero on success;
+        /// on failure call `GetLastError` (ERROR_NOT_LOCKED = page already
+        /// unlocked — happens when two guarded allocations share a page).
+        pub fn VirtualUnlock(lpAddress: *mut c_void, dwSize: usize) -> c_int;
+
+        /// CONTRACT (Win32, errhandlingapi.h): the last-error code for the
+        /// calling thread.
+        pub fn GetLastError() -> u32;
     }
 }
 
@@ -609,14 +619,43 @@ fn try_mlock(buf: &mut [u8]) -> bool {
 }
 
 /// Zero `buf` and then unlock its pages (erase-then-unlock ordering).
+///
+/// Windows note: `VirtualLock`/`VirtualUnlock` are page-granular. Two
+/// guarded allocations can share one 4 KiB page, so unlocking the first
+/// unlocks the page and a later `munlock` of the second returns
+/// `ERROR_NOT_LOCKED` (1062). That is not a failure: the region was
+/// already erased by `memzero` above and the page is already unlocked.
+/// It is treated as success so shared-page layouts cannot poison
+/// keystore `clear`/`retire`.
 pub fn munlock(buf: &mut [u8]) -> Result<(), SodiumError> {
     if buf.is_empty() {
         return Ok(());
     }
     memzero(buf);
-    // SAFETY: addr/len match an earlier successful lock.
-    unsafe { memguard_rs::mlock::unlock(buf.as_ptr(), buf.len()) }
-        .map_err(|_| SodiumError::MunlockFailed)
+    #[cfg(windows)]
+    {
+        win_unlock(buf)
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: addr/len match an earlier successful lock.
+        unsafe { memguard_rs::mlock::unlock(buf.as_ptr(), buf.len()) }
+            .map_err(|_| SodiumError::MunlockFailed)
+    }
+}
+
+/// Windows `VirtualUnlock`, tolerating `ERROR_NOT_LOCKED` (see `munlock`).
+#[cfg(windows)]
+fn win_unlock(buf: &mut [u8]) -> Result<(), SodiumError> {
+    const ERROR_NOT_LOCKED: u32 = 1062;
+    // SAFETY: addr/len match an earlier successful lock; the region is
+    // valid. Failure is only reportable when it is not the benign
+    // already-unlocked page case.
+    let ret = unsafe { ffi::VirtualUnlock(buf.as_mut_ptr() as *mut c_void, buf.len()) };
+    if ret == 0 && unsafe { ffi::GetLastError() } != ERROR_NOT_LOCKED {
+        return Err(SodiumError::MunlockFailed);
+    }
+    Ok(())
 }
 
 /// Erase `buf` with zeros the optimiser cannot elide (volatile writes).
