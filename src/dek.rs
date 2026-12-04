@@ -13,8 +13,8 @@
 //! uses the standard frame in `standard`.
 
 use crate::codec::{self, CodecError, Flags, Header, Mode, PREFIX_LEN};
+use crate::crypto::{self, CryptoError, Key, Nonce, ABYTES, KEYBYTES, NPUBBYTES};
 use crate::keystore::{Epoch, KeyStore, StoredKey};
-use crate::sodium::{self, Key, Nonce, SodiumError, ABYTES, KEYBYTES, NPUBBYTES};
 use crate::standard;
 use crate::stats::{self, RejectReason};
 use std::collections::BTreeSet;
@@ -64,7 +64,7 @@ pub enum SealError {
     NoKey,
     EmptyRecipients,
     DuplicateRecipient(u16),
-    Sodium(SodiumError),
+    Crypto(CryptoError),
 }
 
 impl fmt::Display for SealError {
@@ -74,16 +74,16 @@ impl fmt::Display for SealError {
             Self::NoKey => write!(f, "no PSK installed for the destination peer"),
             Self::EmptyRecipients => write!(f, "fanout needs at least one recipient"),
             Self::DuplicateRecipient(peer) => write!(f, "duplicate fanout recipient {peer}"),
-            Self::Sodium(e) => write!(f, "crypto boundary failure: {e}"),
+            Self::Crypto(e) => write!(f, "crypto boundary failure: {e}"),
         }
     }
 }
 
 impl Error for SealError {}
 
-impl From<SodiumError> for SealError {
-    fn from(value: SodiumError) -> Self {
-        Self::Sodium(value)
+impl From<CryptoError> for SealError {
+    fn from(value: CryptoError) -> Self {
+        Self::Crypto(value)
     }
 }
 
@@ -99,7 +99,7 @@ pub enum OpenError {
     /// internal receive cause; the FFI still collapses it to an opaque drop.
     WrongDestination,
     StandardRejected,
-    Sodium(SodiumError),
+    Crypto(CryptoError),
 }
 
 impl fmt::Display for OpenError {
@@ -112,7 +112,7 @@ impl fmt::Display for OpenError {
             Self::AuthFailed => write!(f, "authentication failed"),
             Self::WrongDestination => write!(f, "frame addressed to another node"),
             Self::StandardRejected => write!(f, "standard frame rejected"),
-            Self::Sodium(e) => write!(f, "crypto boundary failure: {e}"),
+            Self::Crypto(e) => write!(f, "crypto boundary failure: {e}"),
         }
     }
 }
@@ -122,8 +122,8 @@ impl Error for OpenError {}
 struct KeyGuard(Key);
 
 impl KeyGuard {
-    fn random() -> Result<Self, SodiumError> {
-        Ok(Self(sodium::random_key()?))
+    fn random() -> Result<Self, CryptoError> {
+        Ok(Self(crypto::random_key()?))
     }
 
     fn from_bytes(bytes: [u8; KEYBYTES]) -> Self {
@@ -141,15 +141,15 @@ impl KeyGuard {
 
 impl Drop for KeyGuard {
     fn drop(&mut self) {
-        sodium::memzero(self.0.as_mut_bytes());
+        crypto::memzero(self.0.as_mut_bytes());
     }
 }
 
-fn psk(stored: &StoredKey) -> Result<&Key, SodiumError> {
+fn psk(stored: &StoredKey) -> Result<&Key, CryptoError> {
     let bytes: &[u8; KEYBYTES] = stored
         .expose()
         .try_into()
-        .map_err(|_| SodiumError::Internal)?;
+        .map_err(|_| CryptoError::Internal)?;
     Ok(Key::from_borrowed(bytes))
 }
 
@@ -188,9 +188,9 @@ pub fn seal(
         Ok(_) => Ok(frame),
         Err(standard::SealError::PayloadTooLarge(n)) => Err(SealError::Oversize(n)),
         Err(standard::SealError::NoKey) => Err(SealError::NoKey),
-        Err(standard::SealError::Sodium(e)) => Err(SealError::Sodium(e)),
+        Err(standard::SealError::Crypto(e)) => Err(SealError::Crypto(e)),
         Err(standard::SealError::OutputTooSmall { .. }) => {
-            Err(SealError::Sodium(SodiumError::Internal))
+            Err(SealError::Crypto(CryptoError::Internal))
         }
     }
 }
@@ -206,7 +206,7 @@ pub fn seal_fanout(
     let selected = select_fanout(store, recipients, payload)?;
     let envelope_nonces: Vec<Nonce> = recipients
         .iter()
-        .map(|_| sodium::random_nonce())
+        .map(|_| crypto::random_nonce())
         .collect::<Result<Vec<_>, _>>()?;
     seal_fanout_core(
         store.local_id(),
@@ -214,7 +214,7 @@ pub fn seal_fanout(
         channel,
         payload,
         KeyGuard::random()?,
-        sodium::random_nonce()?,
+        crypto::random_nonce()?,
         &envelope_nonces,
     )
 }
@@ -255,7 +255,7 @@ fn seal_fanout_core(
     let body_aad = body_aad(local_id, channel);
     let mut body = vec![0u8; NPUBBYTES + payload.len() + ABYTES];
     body[..NPUBBYTES].copy_from_slice(body_nonce.as_bytes());
-    sodium::aead_encrypt(
+    crypto::aead_encrypt(
         dek.key(),
         &body_nonce,
         &body_aad,
@@ -276,16 +276,16 @@ fn seal_fanout_core(
         let prefix = codec::serialize_prefix(&header, &flags);
         let body_nonce: &[u8; NPUBBYTES] = body[..NPUBBYTES]
             .try_into()
-            .map_err(|_| SealError::Sodium(SodiumError::Internal))?;
+            .map_err(|_| SealError::Crypto(CryptoError::Internal))?;
         let body_tag: &[u8; ABYTES] = body_tag
             .try_into()
-            .map_err(|_| SealError::Sodium(SodiumError::Internal))?;
+            .map_err(|_| SealError::Crypto(CryptoError::Internal))?;
         let aad = envelope_aad(&prefix, body_nonce, body_tag);
         let mut frame = Vec::with_capacity(payload.len() + DEK_OVERHEAD);
         frame.extend_from_slice(&prefix);
         frame.extend_from_slice(envelope_nonce.as_bytes());
         frame.resize(BODY_START, 0);
-        sodium::aead_encrypt(
+        crypto::aead_encrypt(
             psk(stored)?,
             envelope_nonce,
             &aad,
@@ -355,49 +355,49 @@ fn open_dek(
     };
     let envelope_nonce: [u8; NPUBBYTES] = frame[layout::ENVELOPE_NONCE..layout::ENCRYPTED_DEK]
         .try_into()
-        .map_err(|_| OpenError::Sodium(SodiumError::Internal))?;
+        .map_err(|_| OpenError::Crypto(CryptoError::Internal))?;
     let body_nonce: [u8; NPUBBYTES] = frame[layout::BODY_NONCE..layout::BODY]
         .try_into()
-        .map_err(|_| OpenError::Sodium(SodiumError::Internal))?;
+        .map_err(|_| OpenError::Crypto(CryptoError::Internal))?;
     let body_tag: &[u8; ABYTES] = frame
         .get(frame.len() - ABYTES..)
-        .ok_or(OpenError::Sodium(SodiumError::Internal))?
+        .ok_or(OpenError::Crypto(CryptoError::Internal))?
         .try_into()
-        .map_err(|_| OpenError::Sodium(SodiumError::Internal))?;
+        .map_err(|_| OpenError::Crypto(CryptoError::Internal))?;
     let prefix: &[u8; PREFIX_LEN] = frame
         .get(..PREFIX_LEN)
-        .ok_or(OpenError::Sodium(SodiumError::Internal))?
+        .ok_or(OpenError::Crypto(CryptoError::Internal))?
         .try_into()
-        .map_err(|_| OpenError::Sodium(SodiumError::Internal))?;
+        .map_err(|_| OpenError::Crypto(CryptoError::Internal))?;
     let body_nonce_bytes: &[u8; NPUBBYTES] = frame
         .get(layout::BODY_NONCE..layout::BODY)
-        .ok_or(OpenError::Sodium(SodiumError::Internal))?
+        .ok_or(OpenError::Crypto(CryptoError::Internal))?
         .try_into()
-        .map_err(|_| OpenError::Sodium(SodiumError::Internal))?;
+        .map_err(|_| OpenError::Crypto(CryptoError::Internal))?;
     let envelope_aad = envelope_aad(prefix, body_nonce_bytes, body_tag);
     let envelope = frame
         .get(layout::ENCRYPTED_DEK..layout::BODY_NONCE)
-        .ok_or(OpenError::Sodium(SodiumError::Internal))?;
+        .ok_or(OpenError::Crypto(CryptoError::Internal))?;
     let mut dek = KeyGuard::from_bytes([0; KEYBYTES]);
-    match sodium::aead_decrypt(
-        psk(stored).map_err(OpenError::Sodium)?,
+    match crypto::aead_decrypt(
+        psk(stored).map_err(OpenError::Crypto)?,
         &Nonce::from_bytes(envelope_nonce),
         &envelope_aad,
         envelope,
         dek.as_mut_bytes(),
     ) {
         Ok(_) => {}
-        Err(SodiumError::AuthFailed) => {
+        Err(CryptoError::AuthFailed) => {
             stats::record_reject(RejectReason::AuthFailed);
             return Err(OpenError::AuthFailed);
         }
-        Err(e) => return Err(OpenError::Sodium(e)),
+        Err(e) => return Err(OpenError::Crypto(e)),
     }
     let mut out = vec![0u8; payload_len];
     let body = frame
         .get(layout::BODY..)
-        .ok_or(OpenError::Sodium(SodiumError::Internal))?;
-    match sodium::aead_decrypt(
+        .ok_or(OpenError::Crypto(CryptoError::Internal))?;
+    match crypto::aead_decrypt(
         dek.key(),
         &Nonce::from_bytes(body_nonce),
         &body_aad(header.from_id, header.channel),
@@ -408,11 +408,11 @@ fn open_dek(
             out.truncate(n);
             Ok((header, flags, out))
         }
-        Err(SodiumError::AuthFailed) => {
+        Err(CryptoError::AuthFailed) => {
             stats::record_reject(RejectReason::AuthFailed);
             Err(OpenError::AuthFailed)
         }
-        Err(e) => Err(OpenError::Sodium(e)),
+        Err(e) => Err(OpenError::Crypto(e)),
     }
 }
 
@@ -457,7 +457,7 @@ mod tests {
         Epoch::new(value).expect("epoch")
     }
     fn gcm() -> bool {
-        sodium::init().is_ok() && sodium::aes_gcm_available()
+        crypto::init().is_ok() && crypto::aes_gcm_available()
     }
     fn sender() -> KeyStore {
         let mut store = KeyStore::new(A).expect("store");

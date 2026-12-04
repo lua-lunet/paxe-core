@@ -53,7 +53,7 @@ kat = []
 ffi-canary = []
 
 # DEPENDENCY POLICY: three focused crates, each with one job, replacing the
-# former all-in-one sodium dependency:
+# former all-in-one dependency (no external crypto library):
 #
 # - `aes-gcm` (RustCrypto): the only cipher — AES-256-GCM, wire-identical
 #   to the construction it replaces (12-byte nonce, 16-byte tag,

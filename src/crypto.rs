@@ -9,9 +9,9 @@
 //! file. The crate root enforces the unsafe half of that rule with
 //! `#![deny(unsafe_code)]`.
 //!
-//! ## What replaced the former sodium dependency
+//! ## What replaced the former all-in-one dependency
 //!
-//! The former all-in-one sodium dependency is gone. Its three jobs moved
+//! The former all-in-one dependency is gone. Its three jobs moved
 //! to three focused, modern crates — one job each, none of them the
 //! kitchen sink:
 //!
@@ -244,7 +244,7 @@ pub fn disable_core_dumps() -> Result<(), std::io::Error> {
 /// Every failure the crypto boundary can report. Callers match on this;
 /// none of these conditions ever abort the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SodiumError {
+pub enum CryptoError {
     /// The hardware AES-GCM path is not available on this CPU: the
     /// aes-gcm crate is compiled with the hardware backends, and this
     /// crate refuses to operate without them (same fail-fast contract as
@@ -272,26 +272,26 @@ pub enum SodiumError {
     Internal,
 }
 
-impl fmt::Display for SodiumError {
+impl fmt::Display for CryptoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SodiumError::AesGcmUnavailable => write!(
+            CryptoError::AesGcmUnavailable => write!(
                 f,
                 "AES-256-GCM unavailable: this CPU has no hardware AES-256-GCM path \
                  (AES-NI + PCLMULQDQ on x86_64; ARMv8 crypto extensions on aarch64)"
             ),
-            SodiumError::AuthFailed => write!(f, "authentication failed"),
-            SodiumError::InvalidLength => write!(f, "invalid buffer length"),
-            SodiumError::RandomFailed => write!(f, "OS randomness source failed"),
-            SodiumError::AllocFailed => write!(f, "guarded allocation failed"),
-            SodiumError::MlockFailed => write!(f, "mlock failed"),
-            SodiumError::MunlockFailed => write!(f, "munlock failed"),
-            SodiumError::Internal => write!(f, "impossible crypto result"),
+            CryptoError::AuthFailed => write!(f, "authentication failed"),
+            CryptoError::InvalidLength => write!(f, "invalid buffer length"),
+            CryptoError::RandomFailed => write!(f, "OS randomness source failed"),
+            CryptoError::AllocFailed => write!(f, "guarded allocation failed"),
+            CryptoError::MlockFailed => write!(f, "mlock failed"),
+            CryptoError::MunlockFailed => write!(f, "munlock failed"),
+            CryptoError::Internal => write!(f, "impossible crypto result"),
         }
     }
 }
 
-impl Error for SodiumError {}
+impl Error for CryptoError {}
 
 // ---------------------------------------------------------------------------
 // Fixed-size secret/parameter types.
@@ -370,7 +370,7 @@ pub enum InitStatus {
 /// Initialise the crypto boundary. No foreign library needs initialising
 /// (getrandom/aes-gcm/memguard-rs are self-contained), so this is a
 /// successful no-op kept for call-site compatibility.
-pub fn init() -> Result<InitStatus, SodiumError> {
+pub fn init() -> Result<InitStatus, CryptoError> {
     Ok(InitStatus::Fresh)
 }
 
@@ -386,7 +386,7 @@ pub fn version_string() -> &'static str {
 /// Startup ABI check: sizes are compile-time constants of the types used,
 /// so there is no linked library to disagree; kept for call-site
 /// compatibility and always succeeds.
-pub fn check_sizes() -> Result<(), SodiumError> {
+pub fn check_sizes() -> Result<(), CryptoError> {
     Ok(())
 }
 
@@ -412,17 +412,17 @@ pub fn aes_gcm_available() -> bool {
 }
 
 /// Require the hardware AES-256-GCM path.
-pub fn require_aes_gcm() -> Result<(), SodiumError> {
+pub fn require_aes_gcm() -> Result<(), CryptoError> {
     if aes_gcm_available() {
         Ok(())
     } else {
-        Err(SodiumError::AesGcmUnavailable)
+        Err(CryptoError::AesGcmUnavailable)
     }
 }
 
 /// The startup contract, in one call: verify the hardware AES-256-GCM
 /// path. Returns the backend version string on success.
-pub fn startup_check() -> Result<&'static str, SodiumError> {
+pub fn startup_check() -> Result<&'static str, CryptoError> {
     init()?;
     check_sizes()?;
     require_aes_gcm()?;
@@ -435,8 +435,8 @@ pub fn startup_check() -> Result<&'static str, SodiumError> {
 
 /// One AES-256-GCM cipher instance keyed per call. Keys are borrowed from
 /// guarded storage (`Key::from_borrowed`) so no stack copy is made.
-fn cipher(key: &Key) -> Result<Aes256Gcm, SodiumError> {
-    let k = AesKey256::try_from(key.as_bytes().as_slice()).map_err(|_| SodiumError::Internal)?;
+fn cipher(key: &Key) -> Result<Aes256Gcm, CryptoError> {
+    let k = AesKey256::try_from(key.as_bytes().as_slice()).map_err(|_| CryptoError::Internal)?;
     Ok(Aes256Gcm::new(&k))
 }
 
@@ -455,21 +455,21 @@ pub fn aead_encrypt(
     aad: &[u8],
     plaintext: &[u8],
     out: &mut [u8],
-) -> Result<usize, SodiumError> {
+) -> Result<usize, CryptoError> {
     let needed = match plaintext.len().checked_add(ABYTES) {
         Some(n) => n,
-        None => return Err(SodiumError::InvalidLength),
+        None => return Err(CryptoError::InvalidLength),
     };
     if out.len() < needed {
-        return Err(SodiumError::InvalidLength);
+        return Err(CryptoError::InvalidLength);
     }
     let (pt_out, tag_out) = out.split_at_mut(plaintext.len());
     let nonce_a =
-        AesNonce::try_from(nonce.as_bytes().as_slice()).map_err(|_| SodiumError::Internal)?;
-    let inout = InOutBuf::new(plaintext, pt_out).map_err(|_| SodiumError::Internal)?;
+        AesNonce::try_from(nonce.as_bytes().as_slice()).map_err(|_| CryptoError::Internal)?;
+    let inout = InOutBuf::new(plaintext, pt_out).map_err(|_| CryptoError::Internal)?;
     let tag = cipher(key)?
         .encrypt_inout_detached(&nonce_a, aad, inout)
-        .map_err(|_| SodiumError::Internal)?;
+        .map_err(|_| CryptoError::Internal)?;
     debug_assert_eq!(tag.len(), ABYTES);
     tag_out[..ABYTES].copy_from_slice(tag.as_slice());
     Ok(needed)
@@ -488,27 +488,27 @@ pub fn aead_decrypt(
     aad: &[u8],
     ciphertext: &[u8],
     out: &mut [u8],
-) -> Result<usize, SodiumError> {
+) -> Result<usize, CryptoError> {
     let plen = match ciphertext.len().checked_sub(ABYTES) {
         Some(n) => n,
-        None => return Err(SodiumError::InvalidLength),
+        None => return Err(CryptoError::InvalidLength),
     };
     if out.len() < plen {
-        return Err(SodiumError::InvalidLength);
+        return Err(CryptoError::InvalidLength);
     }
     let (body, tag_bytes) = ciphertext.split_at(plen);
     let tag: AesTag256 = tag_bytes
         .try_into()
-        .map_err(|_| SodiumError::InvalidLength)?;
+        .map_err(|_| CryptoError::InvalidLength)?;
     let nonce_a =
-        AesNonce::try_from(nonce.as_bytes().as_slice()).map_err(|_| SodiumError::Internal)?;
+        AesNonce::try_from(nonce.as_bytes().as_slice()).map_err(|_| CryptoError::Internal)?;
     let (pt_out, _) = out.split_at_mut(plen);
-    let inout = InOutBuf::new(body, pt_out).map_err(|_| SodiumError::Internal)?;
+    let inout = InOutBuf::new(body, pt_out).map_err(|_| CryptoError::Internal)?;
     match cipher(key)?.decrypt_inout_detached(&nonce_a, aad, inout, &tag) {
         Ok(()) => Ok(plen),
         Err(_) => {
             memzero(&mut out[..plen]);
-            Err(SodiumError::AuthFailed)
+            Err(CryptoError::AuthFailed)
         }
     }
 }
@@ -520,15 +520,15 @@ pub fn aead_decrypt(
 /// Fill `buf` with CSPRNG bytes. The only randomness source in the crate.
 /// Failure is a reportable environment condition, never a panic and never
 /// a silent zero-fill.
-pub fn randombytes_fill(buf: &mut [u8]) -> Result<(), SodiumError> {
+pub fn randombytes_fill(buf: &mut [u8]) -> Result<(), CryptoError> {
     if buf.is_empty() {
         return Ok(());
     }
-    getrandom::fill(buf).map_err(|_| SodiumError::RandomFailed)
+    getrandom::fill(buf).map_err(|_| CryptoError::RandomFailed)
 }
 
 /// A fresh 32-byte key (e.g. a per-datagram DEK) from the CSPRNG.
-pub fn random_key() -> Result<Key, SodiumError> {
+pub fn random_key() -> Result<Key, CryptoError> {
     let mut k = Key([0u8; KEYBYTES]);
     randombytes_fill(k.as_mut_bytes())?;
     Ok(k)
@@ -536,7 +536,7 @@ pub fn random_key() -> Result<Key, SodiumError> {
 
 /// The dedicated nonce generator: a fresh 12-byte nonce that can ONLY
 /// come from the CSPRNG.
-pub fn random_nonce() -> Result<Nonce, SodiumError> {
+pub fn random_nonce() -> Result<Nonce, CryptoError> {
     let mut n = Nonce([0u8; NPUBBYTES]);
     randombytes_fill(n.as_mut_bytes())?;
     Ok(n)
@@ -544,7 +544,7 @@ pub fn random_nonce() -> Result<Nonce, SodiumError> {
 
 // ---------------------------------------------------------------------------
 // Secure memory: memguard-rs (mlock/VirtualLock) + internal volatile
-// memzero. Guard pages/canary from the former sodium allocator are not
+// memzero. Guard pages/canary from the former allocator are not
 // reproduced; the hardening contract that matters for keys (no swap,
 // zeroize on drop) is.
 // ---------------------------------------------------------------------------
@@ -559,10 +559,10 @@ pub struct GuardedAllocation {
 impl GuardedAllocation {
     /// Allocate `len` bytes. `len == 0` is allowed. Failure is
     /// `Err(AllocFailed)`, never a panic.
-    pub fn new(len: usize) -> Result<Self, SodiumError> {
+    pub fn new(len: usize) -> Result<Self, CryptoError> {
         let buf = vec![0u8; len].into_boxed_slice();
         if buf.len() != len {
-            return Err(SodiumError::AllocFailed);
+            return Err(CryptoError::AllocFailed);
         }
         Ok(GuardedAllocation { buf, locked: false })
     }
@@ -598,7 +598,7 @@ impl Drop for GuardedAllocation {
 /// Pin the pages backing `buf` in RAM: not swappable on any platform.
 /// Failure (typically RLIMIT_MEMLOCK / working-set quota) is reported,
 /// never panicked on; the caller decides policy.
-pub fn mlock(buf: &mut [u8]) -> Result<(), SodiumError> {
+pub fn mlock(buf: &mut [u8]) -> Result<(), CryptoError> {
     if buf.is_empty() {
         return Ok(());
     }
@@ -609,7 +609,7 @@ pub fn mlock(buf: &mut [u8]) -> Result<(), SodiumError> {
     if grow_locked_page_budget(buf.len()) && try_mlock(buf) {
         return Ok(());
     }
-    Err(SodiumError::MlockFailed)
+    Err(CryptoError::MlockFailed)
 }
 
 /// One memguard mlock attempt: true on success.
@@ -627,7 +627,7 @@ fn try_mlock(buf: &mut [u8]) -> bool {
 /// already erased by `memzero` above and the page is already unlocked.
 /// It is treated as success so shared-page layouts cannot poison
 /// keystore `clear`/`retire`.
-pub fn munlock(buf: &mut [u8]) -> Result<(), SodiumError> {
+pub fn munlock(buf: &mut [u8]) -> Result<(), CryptoError> {
     if buf.is_empty() {
         return Ok(());
     }
@@ -640,20 +640,20 @@ pub fn munlock(buf: &mut [u8]) -> Result<(), SodiumError> {
     {
         // SAFETY: addr/len match an earlier successful lock.
         unsafe { memguard_rs::mlock::unlock(buf.as_ptr(), buf.len()) }
-            .map_err(|_| SodiumError::MunlockFailed)
+            .map_err(|_| CryptoError::MunlockFailed)
     }
 }
 
 /// Windows `VirtualUnlock`, tolerating `ERROR_NOT_LOCKED` (see `munlock`).
 #[cfg(windows)]
-fn win_unlock(buf: &mut [u8]) -> Result<(), SodiumError> {
+fn win_unlock(buf: &mut [u8]) -> Result<(), CryptoError> {
     const ERROR_NOT_LOCKED: u32 = 1062;
     // SAFETY: addr/len match an earlier successful lock; the region is
     // valid. Failure is only reportable when it is not the benign
     // already-unlocked page case.
     let ret = unsafe { ffi::VirtualUnlock(buf.as_mut_ptr() as *mut c_void, buf.len()) };
     if ret == 0 && unsafe { ffi::GetLastError() } != ERROR_NOT_LOCKED {
-        return Err(SodiumError::MunlockFailed);
+        return Err(CryptoError::MunlockFailed);
     }
     Ok(())
 }
@@ -724,7 +724,7 @@ mod tests {
     fn aes_gcm_availability_is_reportable_never_panics() {
         match require_aes_gcm() {
             Ok(()) => assert!(aes_gcm_available()),
-            Err(SodiumError::AesGcmUnavailable) => assert!(!aes_gcm_available()),
+            Err(CryptoError::AesGcmUnavailable) => assert!(!aes_gcm_available()),
             Err(other) => panic!("unexpected error: {other}"),
         }
     }
@@ -795,11 +795,11 @@ mod tests {
         forged[0] ^= 0x01;
         let mut scratch = [0xAAu8; 64];
         let rc = aead_decrypt(&key, &nonce, aad, &forged[..clen], &mut scratch);
-        assert_eq!(rc, Err(SodiumError::AuthFailed));
+        assert_eq!(rc, Err(CryptoError::AuthFailed));
         assert!(scratch[..pt.len()].iter().all(|&b| b == 0));
 
         let rc2 = aead_decrypt(&key, &nonce, b"wrong", &ct[..clen], &mut back);
-        assert_eq!(rc2, Err(SodiumError::AuthFailed));
+        assert_eq!(rc2, Err(CryptoError::AuthFailed));
     }
 
     #[test]
@@ -809,18 +809,18 @@ mod tests {
         let mut small = [0u8; ABYTES];
         assert_eq!(
             aead_encrypt(&key, &nonce, &[], &[1u8], &mut small),
-            Err(SodiumError::InvalidLength)
+            Err(CryptoError::InvalidLength)
         );
         let mut out = [0u8; 16];
         assert_eq!(
             aead_decrypt(&key, &nonce, &[], &[0u8; ABYTES - 1], &mut out),
-            Err(SodiumError::InvalidLength)
+            Err(CryptoError::InvalidLength)
         );
         let ct = [0u8; ABYTES + 8];
         let mut tiny = [0u8; 4];
         assert_eq!(
             aead_decrypt(&key, &nonce, &[], &ct, &mut tiny),
-            Err(SodiumError::InvalidLength)
+            Err(CryptoError::InvalidLength)
         );
     }
 

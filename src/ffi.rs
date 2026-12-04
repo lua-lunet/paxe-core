@@ -10,7 +10,7 @@
 //! `stats` directly and keep their own `KeyStore`; nothing here is needed
 //! from Rust. See `src/bin/six-seven-server` for a worked example.
 
-use crate::{codec, dek, keystore, sodium, standard, stats};
+use crate::{codec, crypto, dek, keystore, standard, stats};
 
 use std::cell::RefCell;
 use std::os::raw::{c_char, c_int};
@@ -222,29 +222,29 @@ pub extern "C" fn lunet_paxe_max_payload_dek() -> u32 {
 #[no_mangle]
 pub extern "C" fn lunet_paxe_init() -> c_int {
     if !core_dumps_allowed_by_env() {
-        if let Err(e) = sodium::disable_core_dumps() {
+        if let Err(e) = crypto::disable_core_dumps() {
             warn_core_disable_failed(&e);
         }
     }
-    if let Err(e) = sodium::init() {
+    if let Err(e) = crypto::init() {
         return fail(&format!("crypto boundary initialisation failed: {e}"));
     }
-    if let Err(e) = sodium::check_sizes() {
+    if let Err(e) = crypto::check_sizes() {
         return fail(&format!("crypto boundary startup check failed: {e}"));
     }
-    if let Err(e) = sodium::require_aes_gcm() {
+    if let Err(e) = crypto::require_aes_gcm() {
         return fail(&format!(
             "AES-256-GCM hardware path unavailable ({}); \
              PAXE cannot operate on this host: {e}",
-            sodium::version_string()
+            crypto::version_string()
         ));
     }
     // Key erasure at process exit is owned by the runtime, not by
     // a script remembering to call shutdown(). Register the exit hook
     // exactly once; the hook runs shutdown_state() at normal termination
-    // (see its contract in sodium.rs — best-effort, never fatal).
+    // (see its contract in crypto.rs — best-effort, never fatal).
     if !EXIT_HOOK_REGISTERED.swap(true, Ordering::SeqCst) {
-        sodium::register_exit_hook(shutdown_at_exit);
+        crypto::register_exit_hook(shutdown_at_exit);
     }
     RC_OK
 }
@@ -398,17 +398,17 @@ pub extern "C" fn lunet_paxe_keystore_set(
         Ok(v) => v,
         Err(m) => return invalid(m),
     };
-    if key.len() != sodium::KEYBYTES {
+    if key.len() != crypto::KEYBYTES {
         return invalid(format!(
             "key must be exactly {} bytes, got {}",
-            sodium::KEYBYTES,
+            crypto::KEYBYTES,
             key.len()
         ));
     }
     // Cannot fail after the length check; mapped anyway, never unwrapped.
-    let material: &[u8; sodium::KEYBYTES] = match key.try_into() {
+    let material: &[u8; crypto::KEYBYTES] = match key.try_into() {
         Ok(a) => a,
-        Err(_) => return invalid(format!("key must be exactly {} bytes", sodium::KEYBYTES)),
+        Err(_) => return invalid(format!("key must be exactly {} bytes", crypto::KEYBYTES)),
     };
     STORE.with(|s| {
         let mut s = match s.try_borrow_mut() {
@@ -646,7 +646,7 @@ pub extern "C" fn lunet_paxe_open(
             // not a wire condition): dropped like any other failure but
             // deliberately NOT counted — no honest reason counter fits,
             // and inventing one would falsify the invariant.
-            Err(dek::OpenError::Sodium(_)) => RC_DROP,
+            Err(dek::OpenError::Crypto(_)) => RC_DROP,
             // The typed reason was recorded into the counters at the
             // reject point inside dek/standard; here the frame joins
             // rx_total and the reason dies: no last-error write, one code.
@@ -699,7 +699,7 @@ pub extern "C" fn lunet_paxe_frame_for_us(frame: *const u8, frame_len: usize) ->
             // Unreachable by construction (no export holds the borrow
             // across calls into this one); treated as an impossible
             // internal result and deliberately NOT counted — no honest
-            // reason counter fits (same rule as OpenError::Sodium).
+            // reason counter fits (same rule as OpenError::Crypto).
             Err(_) => return 0,
         };
         let store = match s.as_ref() {
@@ -814,7 +814,7 @@ static VERSION: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
 /// is the scaffold symbol proving the build → `require` → call path.
 // `#[no_mangle]` is an unsafe attribute (RFC 3325) and so falls under the
 // crate's deny(unsafe_code); exporting C ABI symbols is the one legitimate
-// use beside sodium.rs, allowed here per-symbol.
+// use beside crypto.rs, allowed here per-symbol.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn lunet_paxe_version() -> *const c_char {
@@ -859,7 +859,7 @@ mod ffi_tests {
     const KEY: [u8; 32] = [0x42; 32];
 
     fn gcm() -> bool {
-        sodium::init().is_ok() && sodium::aes_gcm_available()
+        crypto::init().is_ok() && crypto::aes_gcm_available()
     }
 
     fn last_error_string() -> String {
@@ -878,7 +878,7 @@ mod ffi_tests {
             lunet_paxe_init(),
             RC_OK,
             "init failed (crypto backend {}): {}",
-            crate::sodium::version_string(),
+            crate::crypto::version_string(),
             last_error_string()
         );
         assert_eq!(lunet_paxe_set_local_id(NODE_A), RC_OK);
@@ -965,7 +965,7 @@ mod ffi_tests {
             RC_OK,
             "init failed (crypto backend {}): {} — see PAXE.md \"Requirements\" \
              (AES-256-GCM hardware crypto required)",
-            crate::sodium::version_string(),
+            crate::crypto::version_string(),
             last_error_string()
         );
         assert_eq!(lunet_paxe_set_local_id(NODE_A), RC_OK);
@@ -1151,7 +1151,7 @@ mod ffi_tests {
             lunet_paxe_init(),
             RC_OK,
             "init failed (crypto backend {}): {}",
-            crate::sodium::version_string(),
+            crate::crypto::version_string(),
             last_error_string()
         );
         // Seal before set_local_id: operational, clear message.

@@ -4,7 +4,7 @@
 //! runtime by the `lunet.paxe` Lua module through the LuaJIT FFI. It is a
 //! pure opt-in extension and is never linked into `lunet-run`.
 //!
-//! The crate contains the crypto boundary ([`sodium`]), guarded
+//! The crate contains the crypto boundary ([`crypto`]), guarded
 //! per-peer key storage ([`keystore`]), total header/flags parsing
 //! ([`codec`]), standard and DEK frame protection ([`standard`], [`dek`]),
 //! opaque rejection statistics ([`stats`]), and the Lua-facing C ABI.
@@ -46,11 +46,11 @@
 //! for AES-256-GCM, `getrandom` for CSPRNG entropy (nonces and DEKs),
 //! and `memguard-rs` for memory hardening (mlock/VirtualLock, volatile
 //! zeroization). No `libc`, no `zeroize`, no `subtle`: key zeroization is
-//! internal and volatile (sodium::memzero), and the only secret
+//! internal and volatile (crypto::memzero), and the only secret
 //! comparison is inside the AEAD. See README.md for the full contract.
 //!
 //! Guarded, locked, reliably-zeroed key storage
-//! ([`sodium::GuardedAllocation`]) is exactly where sysadmin-injected
+//! ([`crypto::GuardedAllocation`]) is exactly where sysadmin-injected
 //! shared cluster keys belong.
 //!
 //! ## NO PANIC ON ANY INPUT — hard constraint
@@ -73,7 +73,7 @@
 //!
 //! ## FFI containment
 //!
-//! [`sodium`] is the ONLY module in this crate that may contain an
+//! [`crypto`] is the ONLY module in this crate that may contain an
 //! `extern "C"` block or call into a foreign library, and the only module
 //! with a module-level `unsafe` allowance (enforced below by
 //! `#![deny(unsafe_code)]`). The exported symbols in THIS file
@@ -81,27 +81,27 @@
 //! pointer glue (raw pointer ⇄ slice conversion at the trust boundary) —
 //! the same per-symbol pattern [`lunet_paxe_version`] established. Every
 //! export validates every pointer and length before any unsafe block
-//! runs. [`sodium`] is the crate's single crypto-boundary module: it
+//! runs. [`crypto`] is the crate's single crypto-boundary module: it
 //! exposes safe wrappers — fixed-size key/nonce/tag newtypes,
 //! slice-derived pointer+length pairs, a startup ABI size check,
 //! CSPRNG-only nonce generation, guarded allocations, and AES-GCM
 //! unavailability as a reportable error.
 
-// Every module except sodium.rs is plain safe Rust; unsafe is denied here
-// and re-allowed by inner attribute inside sodium.rs alone.
+// Every module except crypto.rs is plain safe Rust; unsafe is denied here
+// and re-allowed by inner attribute inside crypto.rs alone.
 #![deny(unsafe_code)]
 
 pub mod codec;
+pub mod crypto;
 pub mod dek;
 pub mod keystore;
-pub mod sodium;
 pub mod standard;
 pub mod stats;
 
 // The one-call startup contract, re-exported at the crate root: every Rust
 // host runs `paxe::startup_check()` at startup and treats `Err` as fatal
 // for PAXE. C-ABI hosts run `lunet_paxe_init` — the same chain.
-pub use sodium::startup_check;
+pub use crypto::startup_check;
 // Known-answer vectors exist ONLY in test builds: the whole
 // module is test code pinned against the #[cfg(test)] deterministic
 // seams, so it is compiled out of every non-test build by construction.

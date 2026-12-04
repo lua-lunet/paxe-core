@@ -35,9 +35,9 @@ use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use paxe::crypto;
 use paxe::dek;
 use paxe::keystore::{Epoch, KeyStore};
-use paxe::sodium;
 
 use crate::kv::{Op, Reply, Store};
 use crate::peer::Peer;
@@ -202,8 +202,8 @@ fn run(config: Config) -> Result<(), String> {
     // AES-256-GCM: PAXE reports that as an error rather than dropping to a
     // software path, and a demo that silently could not encrypt would be
     // worse than one that refuses to start.
-    sodium::init().map_err(|e| format!("crypto boundary init failed: {e}"))?;
-    sodium::require_aes_gcm().map_err(|e| format!("AES-256-GCM hardware path unavailable: {e}"))?;
+    crypto::init().map_err(|e| format!("crypto boundary init failed: {e}"))?;
+    crypto::require_aes_gcm().map_err(|e| format!("AES-256-GCM hardware path unavailable: {e}"))?;
 
     let epoch = Epoch::new(EPOCH).map_err(|e| e.to_string())?;
     let mut store = KeyStore::new(config.id).map_err(|e| e.to_string())?;
