@@ -54,6 +54,9 @@ use std::error::Error;
 use std::fmt;
 use std::os::raw::c_int;
 
+#[cfg(windows)]
+use std::os::raw::c_void;
+
 /// AES-256-GCM key size in bytes.
 pub const KEYBYTES: usize = 32;
 /// AES-256-GCM public nonce size in bytes.
@@ -69,6 +72,9 @@ pub const ABYTES: usize = 16;
 
 mod ffi {
     use super::c_int;
+
+    #[cfg(windows)]
+    use super::c_void;
 
     extern "C" {
         /// CONTRACT (ISO C, `stdlib.h`): registers `cb` to run at NORMAL
