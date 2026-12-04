@@ -652,7 +652,7 @@ fn try_mlock(buf: &mut [u8]) -> bool {
 /// Windows note: `VirtualLock`/`VirtualUnlock` are page-granular. Two
 /// guarded allocations can share one 4 KiB page, so unlocking the first
 /// unlocks the page and a later `munlock` of the second returns
-/// `ERROR_NOT_LOCKED` (1062). That is not a failure: the region was
+/// `ERROR_NOT_LOCKED` (158). That is not a failure: the region was
 /// already erased by `memzero` above and the page is already unlocked.
 /// It is treated as success so shared-page layouts cannot poison
 /// keystore `clear`/`retire`.
@@ -678,21 +678,13 @@ pub fn munlock(buf: &mut [u8]) -> Result<(), CryptoError> {
 /// Windows `VirtualUnlock`, tolerating `ERROR_NOT_LOCKED` (see `munlock`).
 #[cfg(windows)]
 fn win_unlock(buf: &mut [u8]) -> Result<(), CryptoError> {
-    const ERROR_NOT_LOCKED: u32 = 1062;
+    const ERROR_NOT_LOCKED: u32 = 158;
     // SAFETY: addr/len match an earlier successful lock; the region is
     // valid. Failure is only reportable when it is not the benign
     // already-unlocked page case.
     let ret = unsafe { ffi::VirtualUnlock(buf.as_mut_ptr() as *mut c_void, buf.len()) };
-    if ret == 0 {
-        let err = unsafe { ffi::GetLastError() };
-        if err != ERROR_NOT_LOCKED {
-            eprintln!(
-                "[PAXE] warning: VirtualUnlock failed for {} bytes at {:p}, last error {err}",
-                buf.len(),
-                buf.as_mut_ptr()
-            );
-            return Err(CryptoError::MunlockFailed);
-        }
+    if ret == 0 && unsafe { ffi::GetLastError() } != ERROR_NOT_LOCKED {
+        return Err(CryptoError::MunlockFailed);
     }
     Ok(())
 }
