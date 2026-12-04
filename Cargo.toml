@@ -53,10 +53,10 @@ kat = []
 ffi-canary = []
 
 # DEPENDENCY POLICY: three focused crates, each with one job, replacing the
-# libsodium kitchen sink (see issues #13/#14/#15, #12):
+# former all-in-one sodium dependency:
 #
 # - `aes-gcm` (RustCrypto): the only cipher — AES-256-GCM, wire-identical
-#   to the libsodium construction it replaces (12-byte nonce, 16-byte tag,
+#   to the construction it replaces (12-byte nonce, 16-byte tag,
 #   combined mode, AAD). NCC-audited; hardware backends are compiled in per
 #   target and the startup check still requires the hardware path (the
 #   fail-fast contract is unchanged).

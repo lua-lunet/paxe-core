@@ -18,27 +18,25 @@
 #   docker run --rm paxe-aes-gcm:trixie
 #
 # The build is pinned to linux/arm64 to match the colima aarch64 host. On an
-# x86_64 host, drop the --platform line (or set it to linux/amd64); the
-# libsodium source build adapts to either, but the ARM CE AES-256-GCM path
-# is the reason the distro package is NOT used here.
+# x86_64 host, drop the --platform line (or set it to linux/amd64).
 
 FROM --platform=linux/arm64 debian:trixie
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Skinny toolchain for the gate:
-#   build-essential pkg-config curl ca-certificates git  — build libsodium + rustup
-#   rustup                                               — installs the rust-toolchain.toml-pinned
-#                                                          1.95.0 with rustfmt + clippy components
-#   luajit libluajit-5.1-dev                             — the lua-lunet host runtime (5.1 ABI)
-#   python3 python3-cryptography                         — the independent KAT (OpenSSL EVP, no pip)
-#   netcat-openbsd                                       — the two-node e2e waits on STOMP ports
+#   build-essential curl ca-certificates git  — rustup fetch
+#   rustup                                   — installs the rust-toolchain.toml-pinned
+#                                              1.96.0 with rustfmt + clippy components
+#   luajit libluajit-5.1-dev                 — the lua-lunet host runtime (5.1 ABI)
+#   python3 python3-cryptography             — the independent KAT (OpenSSL EVP, no pip)
+#   netcat-openbsd                           — the two-node e2e waits on STOMP ports
 # rustup (not the Debian rustc/cargo) is used so the pinned toolchain from
 # rust-toolchain.toml is honored exactly — the Debian package is 1.85 and
 # ships no rustfmt/clippy. python3-cryptography is the Debian wheel (links
 # the system libssl), so no pip/build-deps sprawl.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential pkg-config \
+      build-essential \
       rustup \
       luajit libluajit-5.1-dev \
       python3 python3-cryptography \
@@ -49,30 +47,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install the pinned toolchain (rust-toolchain.toml drives the version) with
 # the fmt and clippy components, then put it on PATH. rustup downloads the
 # toolchain once here, so the image is self-contained at run time.
-RUN rustup default 1.95.0 \
+RUN rustup default 1.96.0 \
     && rustup component add rustfmt clippy
 ENV PATH="/root/.cargo/bin:${PATH}"
-
-# Static libsodium 1.0.22 from source. The trixie arm64 distro package lacks
-# the ARM CE AES-256-GCM runtime path that paxe-core's AES-GCM requires, and
-# 1.0.21 does not compile on aarch64 with GCC (NEON vector conversion bugs
-# fixed in 1.0.22). paxe-core's build.rs resolves PAXE_SODIUM_LIB_DIR first,
-# so point it at the source-built archive.
-ARG LIBSODIUM_VERSION=1.0.22
-ARG LIBSODIUM_SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
-RUN set -eux; \
-    cd /tmp; \
-    curl -fsSL -o libsodium.tar.gz \
-      "https://download.libsodium.org/libsodium/releases/libsodium-${LIBSODIUM_VERSION}.tar.gz"; \
-    echo "${LIBSODIUM_SHA256}  libsodium.tar.gz" | sha256sum -c -; \
-    tar xzf libsodium.tar.gz; \
-    cd "libsodium-${LIBSODIUM_VERSION}"; \
-    ./configure --enable-static --disable-shared --prefix=/usr/local > /dev/null; \
-    make -j"$(nproc)" > /dev/null; \
-    make install > /dev/null; \
-    cd /tmp; \
-    rm -rf "libsodium-${LIBSODIUM_VERSION}" libsodium.tar.gz
-ENV PAXE_SODIUM_LIB_DIR=/usr/local/lib
 
 WORKDIR /src
 COPY . /src

@@ -1,18 +1,14 @@
 # paxe-core: the Rust suite, and the demo server the core is exercised with.
 #
 # Prerequisites: a Rust toolchain (rust-toolchain.toml pins it, rustup will
-# fetch it) and a STATIC libsodium archive that build.rs can find. On Unix that
-# means pkg-config knows about libsodium; set PAXE_SODIUM_LIB_DIR to point at a
-# directory holding libsodium.a if it does not.
-#
-#   macOS:  brew install libsodium pkg-config
-#   Debian: apt-get install libsodium-dev pkg-config
+# fetch it). The crate is self-contained Rust: no system libraries, no
+# build-time linkage.
 #
 # The e2e target additionally needs python3 and nc, both of which ship with the
 # platforms above. The kat and docker-gate targets need the `cryptography`
 # Python package (pip3 install cryptography) and docker respectively.
 
-.PHONY: help build build-dynamic check test test-e2e test-kat test-kat-independent fmt clippy clean docker-gate docker-regen
+.PHONY: help build check test test-e2e test-kat test-kat-independent fmt clippy clean docker-gate docker-regen
 
 help:
 	@echo "make test          - the Rust test suite"
@@ -20,7 +16,6 @@ help:
 	@echo "make test-kat      - the AES-256-GCM known-answer test from the JSON fixture"
 	@echo "make check         - fmt, clippy, the Rust suite, the KAT and the e2e run"
 	@echo "make build         - release-build the cdylib, staticlib and the demo server"
-	@echo "make build-dynamic - release-build the cdylib against the SYSTEM libsodium"
 	@echo "make docker-gate   - the full gate in a Debian trixie container (colima/aarch64)"
 	@echo "make docker-regen  - regenerate tests/aes_gcm_vectors.json in the container"
 	@echo "make fmt           - rustfmt in place"
@@ -28,13 +23,6 @@ help:
 
 build:
 	cargo build --release --all-targets
-
-# The system-sodium flavour: links the OS libsodium dynamically. Unix only;
-# on Windows the build script rejects the feature. Needs pkg-config to know
-# libsodium (libsodium-dev / brew install libsodium). See README.md for the
-# tradeoffs between the two flavours.
-build-dynamic:
-	cargo build --release --features sodium-dynamic
 
 test:
 	cargo test

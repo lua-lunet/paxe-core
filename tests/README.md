@@ -4,7 +4,7 @@
 
 | Target | What it checks | Needs |
 |---|---|---|
-| `make test` | The Rust unit + bin suite (73 lib + 25 bin tests) | Rust toolchain, static libsodium |
+| `make test` | The Rust unit + bin suite (74 lib + 25 bin tests) | Rust toolchain |
 | `make test-e2e` | Two `six-seven-server` nodes over real UDP sockets, every hop a PAXE frame | `cargo build --bins`, `python3`, `nc` |
 | `make test-kat` | Loads `tests/aes_gcm_vectors.json` and checks the crate's own deterministic seal seams against it | the `kat` cargo feature (auto-passed by the target) |
 | `make test-kat-independent` | Re-derives the vectors with OpenSSL EVP (Python `cryptography`) and checks them against the hex in `src/vectors.rs` | `python3` + `cryptography` package |

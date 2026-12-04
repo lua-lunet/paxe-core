@@ -9,7 +9,7 @@
 //! file. The crate root enforces the unsafe half of that rule with
 //! `#![deny(unsafe_code)]`.
 //!
-//! ## What replaced libsodium (issues #12/#13/#14/#15)
+//! ## What replaced the former sodium dependency
 //!
 //! The libsodium dependency is gone. Its three jobs moved to three
 //! focused, modern crates — one job each, none of them the kitchen sink:
@@ -46,7 +46,8 @@
 // deliberate exception.
 #![allow(unsafe_code)]
 
-use aes_gcm::aead::{AeadInPlace, KeyInit};
+use aes_gcm::aead::inout::InOutBuf;
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce as AesNonce};
 use std::error::Error;
 use std::fmt;
@@ -418,8 +419,9 @@ pub fn startup_check() -> Result<&'static str, SodiumError> {
 
 /// One AES-256-GCM cipher instance keyed per call. Keys are borrowed from
 /// guarded storage (`Key::from_borrowed`) so no stack copy is made.
-fn cipher(key: &Key) -> Aes256Gcm {
-    Aes256Gcm::new(AesKey256::from_slice(key.as_bytes()))
+fn cipher(key: &Key) -> Result<Aes256Gcm, SodiumError> {
+    let k = AesKey256::try_from(key.as_bytes().as_slice()).map_err(|_| SodiumError::Internal)?;
+    Ok(Aes256Gcm::new(&k))
 }
 
 /// The concrete key type aes-gcm expects (32-byte array).
@@ -446,10 +448,11 @@ pub fn aead_encrypt(
         return Err(SodiumError::InvalidLength);
     }
     let (pt_out, tag_out) = out.split_at_mut(plaintext.len());
-    pt_out.copy_from_slice(plaintext);
-    let nonce_a = AesNonce::from_slice(nonce.as_bytes());
-    let tag = cipher(key)
-        .encrypt_in_place_detached(nonce_a, aad, pt_out)
+    let nonce_a =
+        AesNonce::try_from(nonce.as_bytes().as_slice()).map_err(|_| SodiumError::Internal)?;
+    let inout = InOutBuf::new(plaintext, pt_out).map_err(|_| SodiumError::Internal)?;
+    let tag = cipher(key)?
+        .encrypt_inout_detached(&nonce_a, aad, inout)
         .map_err(|_| SodiumError::Internal)?;
     debug_assert_eq!(tag.len(), ABYTES);
     tag_out[..ABYTES].copy_from_slice(tag.as_slice());
@@ -478,16 +481,17 @@ pub fn aead_decrypt(
         return Err(SodiumError::InvalidLength);
     }
     let (body, tag_bytes) = ciphertext.split_at(plen);
-    out[..plen].copy_from_slice(body);
     let tag: AesTag256 = tag_bytes
         .try_into()
         .map_err(|_| SodiumError::InvalidLength)?;
-    let nonce_a = AesNonce::from_slice(nonce.as_bytes());
+    let nonce_a =
+        AesNonce::try_from(nonce.as_bytes().as_slice()).map_err(|_| SodiumError::Internal)?;
     let (pt_out, _) = out.split_at_mut(plen);
-    match cipher(key).decrypt_in_place_detached(nonce_a, aad, pt_out, &tag) {
+    let inout = InOutBuf::new(body, pt_out).map_err(|_| SodiumError::Internal)?;
+    match cipher(key)?.decrypt_inout_detached(&nonce_a, aad, inout, &tag) {
         Ok(()) => Ok(plen),
         Err(_) => {
-            memzero(pt_out);
+            memzero(&mut out[..plen]);
             Err(SodiumError::AuthFailed)
         }
     }

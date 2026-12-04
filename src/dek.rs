@@ -458,7 +458,8 @@ mod tests {
     }
     fn gcm() -> bool {
         sodium::init().is_ok() && sodium::aes_gcm_available()
-    }    fn sender() -> KeyStore {
+    }
+    fn sender() -> KeyStore {
         let mut store = KeyStore::new(A).expect("store");
         store.install(B, ep(1), &[0x11; KEYBYTES]).expect("B");
         store.install(C, ep(2), &[0x22; KEYBYTES]).expect("C");
