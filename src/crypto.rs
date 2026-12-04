@@ -883,7 +883,7 @@ mod tests {
             assert_eq!(g.as_slice()[17], 17);
             assert_eq!(g.as_slice().len(), 64);
         }
-        let z = GuardedAllocation::new(0).expect("alloc(0)");
+        let z = GuardedAllocation::new(0).expect("alloc zero");
         assert!(z.is_empty());
     }
 

@@ -21,7 +21,7 @@ mkdir -p "$LOGDIR"
 
 BIN="$ROOT/target/debug/six-seven-server"
 if [ ! -x "$BIN" ]; then
-  echo "FAIL: $BIN not found (cargo build --bins first)" >&2
+  echo "FAIL: $BIN not found - run cargo build --bins first" >&2
   exit 1
 fi
 
@@ -108,27 +108,27 @@ def check(label, got, want):
 A, B = 6167, 6267
 
 # 67 is odd -> lower node (100 = A). 68 is even -> higher node (200 = B).
-print("node A (id 100), key 67 is LOCAL and key 68 is FORWARDED over PAXE:")
+print("node A id 100: key 67 is LOCAL and key 68 is FORWARDED over PAXE:")
 got = talk(A, ["PUT 67 six seven", "GET 67", "PUT 68 six eight", "GET 68"])
-check("A put 67 (local)",      got[0], "OK")
-check("A get 67 (local)",      got[1], "six seven")
-check("A put 68 (forwarded)",  got[2], "OK")
-check("A get 68 (forwarded)",  got[3], "six eight")
+check("A put 67 local",      got[0], "OK")
+check("A get 67 local",      got[1], "six seven")
+check("A put 68 forwarded",  got[2], "OK")
+check("A get 68 forwarded",  got[3], "six eight")
 
-print("node B (id 200), the mirror image — 67 forwards, 68 is local:")
+print("node B id 200, the mirror image: 67 forwards, 68 is local:")
 got = talk(B, ["GET 67", "GET 68"])
-check("B get 67 (forwarded)",  got[0], "six seven")
-check("B get 68 (local)",      got[1], "six eight")
+check("B get 67 forwarded",  got[0], "six seven")
+check("B get 68 local",      got[1], "six eight")
 
 print("values written through one node are visible through the other:")
 got = talk(B, ["PUT 69 from b", "GET 69"])
-check("B put 69 (forwarded)",  got[0], "OK")
+check("B put 69 forwarded",  got[0], "OK")
 got = talk(A, ["GET 69"])
-check("A get 69 (local)",      got[0], "from b")
+check("A get 69 local",      got[0], "from b")
 
 print("removal, and the miss shape:")
 got = talk(A, ["RM 68", "GET 68", "RM 68", "GET 12345"])
-check("A rm 68 (forwarded)",   got[0], "OK")
+check("A rm 68 forwarded",   got[0], "OK")
 check("A get 68 after rm",     got[1], "NIL")
 check("A rm 68 again",         got[2], "NIL")
 check("A get an absent key",   got[3], "NIL")
@@ -143,18 +143,18 @@ check("oversize put",got[3].startswith("ERR"), True)
 
 print("an empty value is a value, not a missing key:")
 got = talk(A, ["PUT 75 ", "GET 75"])
-check("A put 75 empty (forwarded? 75 is odd -> local)", got[0], "OK")
+check("A put 75 empty - forwarded? 75 is odd so local", got[0], "OK")
 check("A get 75 empty", got[1], "")
 
 if failures:
-    print(f"\nFAIL: {len(failures)} assertion(s) failed: {failures}")
+    print(f"\nFAIL: {len(failures)} assertions failed: {failures}")
     sys.exit(1)
 print("\nPASS: all six-seven assertions passed")
 PYTHON
 STATUS=$?
 
 if [ $STATUS -ne 0 ]; then
-  echo "six-seven e2e: FAIL (logs in $LOGDIR)" >&2
+  echo "six-seven e2e: FAIL - logs in " >&2
   exit 1
 fi
-echo "six-seven e2e: PASS (logs in $LOGDIR)"
+echo "six-seven e2e: PASS - logs in "

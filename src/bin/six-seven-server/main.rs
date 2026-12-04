@@ -306,7 +306,7 @@ fn run(config: Config) -> Result<(), String> {
     }
 
     eprintln!(
-        "six-seven-server node {} — STOMP on {}, PAXE on {} (channel {}), peer {} at {}",
+        "six-seven-server node {}: STOMP on {}, PAXE on {} channel {}, peer {} at {}",
         config.id, config.stomp, config.paxe, PEER_CHANNEL, config.peer_id, config.peer_addr
     );
     eprintln!(

@@ -236,7 +236,7 @@ pub extern "C" fn lunet_paxe_init() -> c_int {
     }
     if let Err(e) = crypto::require_aes_gcm() {
         return fail(&format!(
-            "AES-256-GCM hardware path unavailable ({}); \
+            "AES-256-GCM hardware path unavailable: {}; \
              PAXE cannot operate on this host: {e}",
             crypto::version_string()
         ));
@@ -282,8 +282,8 @@ fn warn_core_disable_failed(err: &std::io::Error) {
     use std::io::Write as _;
     let msg = format!(
         "[PAXE] WARNING: setrlimit(RLIMIT_CORE, 0) failed ({err}); core dumps are NOT \
-         disabled and on macOS a crash can write key material into a core file \
-         (see PAXE.md \"Key handling\")\n"
+         disabled and on macOS a crash can write key material into a core file; \
+         see PAXE.md Key handling\n"
     );
     let _ = std::io::stderr().write_all(msg.as_bytes());
 }
@@ -314,8 +314,7 @@ pub extern "C" fn lunet_paxe_set_local_id(node_id: u32) -> c_int {
         };
         if s.is_some() {
             return invalid(
-                "local node id already configured; call shutdown() before reconfiguring"
-                    .to_string(),
+                "local node id already configured; call shutdown before reconfiguring".to_string(),
             );
         }
         match keystore::KeyStore::new(id) {
@@ -419,7 +418,7 @@ pub extern "C" fn lunet_paxe_keystore_set(
         };
         let store = match s.as_mut() {
             Some(st) => st,
-            None => return fail("local node id not configured: call set_local_id() first"),
+            None => return fail("local node id not configured: call set_local_id first"),
         };
         match store.install(peer, epoch, material) {
             Ok(()) => RC_OK,
@@ -449,7 +448,7 @@ pub extern "C" fn lunet_paxe_keystore_retire(peer: u32, epoch: u32) -> c_int {
         };
         let store = match s.as_mut() {
             Some(st) => st,
-            None => return fail("local node id not configured: call set_local_id() first"),
+            None => return fail("local node id not configured: call set_local_id first"),
         };
         if store.retire(peer, epoch) {
             RC_OK
@@ -535,7 +534,7 @@ pub extern "C" fn lunet_paxe_seal(
         };
         let store = match s.as_ref() {
             Some(st) => st,
-            None => return fail("local node id not configured: call set_local_id() first"),
+            None => return fail("local node id not configured: call set_local_id first"),
         };
         // The send epoch: the NEWEST epoch installed for this peer.
         let (epoch, _) = match store.key_for_send_current(to_id) {
@@ -965,7 +964,7 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (crypto backend {}): {} — AES-256-GCM hardware path required",
+            "init failed: {} - {} AES-256-GCM hardware path required",
             crate::crypto::version_string(),
             last_error_string()
         );
@@ -1151,7 +1150,7 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (crypto backend {}): {}",
+            "init failed: {} - {} AES-256-GCM hardware path required",
             crate::crypto::version_string(),
             last_error_string()
         );
