@@ -683,8 +683,16 @@ fn win_unlock(buf: &mut [u8]) -> Result<(), CryptoError> {
     // valid. Failure is only reportable when it is not the benign
     // already-unlocked page case.
     let ret = unsafe { ffi::VirtualUnlock(buf.as_mut_ptr() as *mut c_void, buf.len()) };
-    if ret == 0 && unsafe { ffi::GetLastError() } != ERROR_NOT_LOCKED {
-        return Err(CryptoError::MunlockFailed);
+    if ret == 0 {
+        let err = unsafe { ffi::GetLastError() };
+        if err != ERROR_NOT_LOCKED {
+            eprintln!(
+                "[PAXE] warning: VirtualUnlock failed for {} bytes at {:p}, last error {err}",
+                buf.len(),
+                buf.as_mut_ptr()
+            );
+            return Err(CryptoError::MunlockFailed);
+        }
     }
     Ok(())
 }
