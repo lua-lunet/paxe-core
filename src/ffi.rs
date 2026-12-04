@@ -198,21 +198,19 @@ pub extern "C" fn lunet_paxe_max_payload_dek() -> u32 {
 // Lifecycle.
 // ---------------------------------------------------------------------------
 
-/// Initialise the module: core-dump suppression, libsodium init, the
-/// startup ABI size check, and the AES-256-GCM hardware-availability
+/// Initialise the module: core-dump suppression, the crypto-boundary
+/// startup checks, and the AES-256-GCM hardware-availability
 /// requirement. Idempotent. Unavailability is an OPERATIONAL failure
 /// (environment property) — never a panic, never a silent fallback to
 /// another cipher.
 ///
 /// The first act disables core dumps for the process
-/// (`RLIMIT_CORE` soft limit 0), before any key material can exist. On
-/// Linux the keystore's mlocked pages were already excluded from cores
-/// via `MADV_DONTDUMP` (verified against a real post-abort core);
-/// on macOS they were NOT — Darwin has no `MADV_DONTDUMP`, `mlock`
-/// excludes nothing, and recovered a full key from dumpable
-/// post-abort memory. `RLIMIT_CORE` 0 is the only mechanism that covers
-/// Darwin and it is uniform across platforms: after it, the kernel
-/// writes no core at all. The suppression is process-wide, which is
+/// (`RLIMIT_CORE` soft limit 0), before any key material can exist.
+/// Memory locking gives no core-dump exclusion on any platform (Linux's
+/// `MADV_DONTDUMP` is not set by the memory-hardening layer), so
+/// `RLIMIT_CORE` 0 is the single mechanism that covers every platform:
+/// after it, the kernel writes no core at all. The suppression is
+/// process-wide, which is
 /// sound here because loading PAXE IS the opt-in: a process reaches this
 /// function only through an explicit `require("lunet.paxe")` — exactly
 /// when it starts holding cluster key material — and a host that never
@@ -229,14 +227,14 @@ pub extern "C" fn lunet_paxe_init() -> c_int {
         }
     }
     if let Err(e) = sodium::init() {
-        return fail(&format!("libsodium initialisation failed: {e}"));
+        return fail(&format!("crypto boundary initialisation failed: {e}"));
     }
     if let Err(e) = sodium::check_sizes() {
-        return fail(&format!("libsodium ABI check failed: {e}"));
+        return fail(&format!("crypto boundary startup check failed: {e}"));
     }
     if let Err(e) = sodium::require_aes_gcm() {
         return fail(&format!(
-            "AES-256-GCM hardware path unavailable (libsodium {}); \
+            "AES-256-GCM hardware path unavailable ({}); \
              PAXE cannot operate on this host: {e}",
             sodium::version_string()
         ));
@@ -329,7 +327,7 @@ pub extern "C" fn lunet_paxe_set_local_id(node_id: u32) -> c_int {
 }
 
 /// Shut the module down: drop the keystore — every StoredKey is
-/// `sodium_memzero`'d and `sodium_free`d on drop — and clear
+/// memzero'd and its guarded allocation zeroizes on drop — and clear
 /// the last-error buffer. Afterwards `set_local_id` may configure afresh.
 /// Safe to call when unconfigured (a no-op).
 ///
@@ -644,7 +642,7 @@ pub extern "C" fn lunet_paxe_open(
                 stats::record_rx_ok();
                 RC_OK
             }
-            // Impossible internal result (a libsodium contract violation,
+            // Impossible internal result (a crypto-boundary contract violation,
             // not a wire condition): dropped like any other failure but
             // deliberately NOT counted — no honest reason counter fits,
             // and inventing one would falsify the invariant.
@@ -879,7 +877,7 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (libsodium {}): {}",
+            "init failed (crypto backend {}): {}",
             crate::sodium::version_string(),
             last_error_string()
         );
@@ -965,8 +963,8 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (libsodium {}): {} — see PAXE.md \"Requirements\" \
-             (AES-256-GCM hardware crypto; libsodium >= 1.0.20 on ARM64 Linux)",
+            "init failed (crypto backend {}): {} — see PAXE.md \"Requirements\" \
+             (AES-256-GCM hardware crypto required)",
             crate::sodium::version_string(),
             last_error_string()
         );
@@ -1152,7 +1150,7 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (libsodium {}): {}",
+            "init failed (crypto backend {}): {}",
             crate::sodium::version_string(),
             last_error_string()
         );

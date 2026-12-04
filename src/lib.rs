@@ -4,7 +4,7 @@
 //! runtime by the `lunet.paxe` Lua module through the LuaJIT FFI. It is a
 //! pure opt-in extension and is never linked into `lunet-run`.
 //!
-//! The crate contains the libsodium boundary ([`sodium`]), guarded
+//! The crate contains the crypto boundary ([`sodium`]), guarded
 //! per-peer key storage ([`keystore`]), total header/flags parsing
 //! ([`codec`]), standard and DEK frame protection ([`standard`], [`dek`]),
 //! opaque rejection statistics ([`stats`]), and the Lua-facing C ABI.
@@ -40,23 +40,18 @@
 //!   counters at the reject point, BEFORE the collapse (see
 //!   [`stats`]); it never crosses the FFI.
 //!
-//! ## Dependency policy: zero crates
+//! ## Dependency policy: three focused crates
 //!
-//! This crate has **no** crate dependencies — not even `libc`. All
-//! cryptography and all secure-memory handling comes from libsodium via
-//! hand-written `extern "C"` declarations in [`sodium`]. Two link modes,
-//! both first-class (see `build.rs` and README.md for the tradeoffs; the
-//! project recommends neither over the other):
+//! Three crate dependencies, each with one job: `aes-gcm` (RustCrypto)
+//! for AES-256-GCM, `getrandom` for CSPRNG entropy (nonces and DEKs),
+//! and `memguard-rs` for memory hardening (mlock/VirtualLock, volatile
+//! zeroization). No `libc`, no `zeroize`, no `subtle`: key zeroization is
+//! internal and volatile (sodium::memzero), and the only secret
+//! comparison is inside the AEAD. See README.md for the full contract.
 //!
-//! - **Static** (default): the libsodium archive is linked into this
-//!   cdylib, which is self-contained and pinned to one sodium build.
-//! - **`sodium-dynamic`**: the cdylib links the system libsodium and
-//!   inherits its security and performance updates; the host must provide
-//!   libsodium.
-//!
-//! `sodium_malloc` / `sodium_mlock` / `sodium_memzero` provide guarded,
-//! locked, reliably-zeroed key storage, which is exactly where
-//! sysadmin-injected shared cluster keys belong.
+//! Guarded, locked, reliably-zeroed key storage
+//! ([`sodium::GuardedAllocation`]) is exactly where sysadmin-injected
+//! shared cluster keys belong.
 //!
 //! ## NO PANIC ON ANY INPUT — hard constraint
 //!
@@ -79,21 +74,18 @@
 //! ## FFI containment
 //!
 //! [`sodium`] is the ONLY module in this crate that may contain an
-//! `extern "C"` block or call libsodium, and the only module with a
-//! module-level `unsafe` allowance (enforced below by
+//! `extern "C"` block or call into a foreign library, and the only module
+//! with a module-level `unsafe` allowance (enforced below by
 //! `#![deny(unsafe_code)]`). The exported symbols in THIS file
 //! carry per-function `#[allow(unsafe_code)]` for the LuaJIT-facing
 //! pointer glue (raw pointer ⇄ slice conversion at the trust boundary) —
 //! the same per-symbol pattern [`lunet_paxe_version`] established. Every
 //! export validates every pointer and length before any unsafe block
-//! runs. [`sodium`] declares the libsodium primitives by hand
-//! — zero crate dependencies, not even `libc` — each with its contract
-//! written at the declaration, and exposes safe wrappers: fixed-size
-//! key/nonce/tag newtypes, slice-derived pointer+length pairs, a startup
-//! ABI size check, CSPRNG-only nonce generation, guarded allocations, and
-//! AES-GCM unavailability as a reportable error. libsodium is linked per
-//! the selected mode (static by default; `sodium-dynamic` links the
-//! system library).
+//! runs. [`sodium`] is the crate's single crypto-boundary module: it
+//! exposes safe wrappers — fixed-size key/nonce/tag newtypes,
+//! slice-derived pointer+length pairs, a startup ABI size check,
+//! CSPRNG-only nonce generation, guarded allocations, and AES-GCM
+//! unavailability as a reportable error.
 
 // Every module except sodium.rs is plain safe Rust; unsafe is denied here
 // and re-allowed by inner attribute inside sodium.rs alone.

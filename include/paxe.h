@@ -55,7 +55,7 @@ const char *lunet_paxe_version(void);
 
 /* ---- Lifecycle ---------------------------------------------------------- */
 
-/* Initialise libsodium and assert the AES-256-GCM hardware requirement.
+/* Initialise the crypto core and assert the AES-256-GCM hardware requirement.
  * Idempotent. Returns PAXE_ERR where the hardware path is unavailable: there is
  * no software fallback, by design. */
 int lunet_paxe_init(void);

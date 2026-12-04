@@ -53,9 +53,8 @@ reason survives only as a counter, so diagnose with `stats()` **deltas**, never
 with an absolute value; the counters are cumulative for the process lifetime.
 
 **No hardware AES-256-GCM means no PAXE.** `init()` reports that as an error
-rather than falling back to a software path. A build of libsodium without the
-hardware path, or a CPU without the instructions, cannot run this crate — by
-design, not by omission.
+rather than falling back to a software path. A CPU without the instructions
+cannot run this crate — by design, not by omission.
 
 ## Startup contract — call the checks, fail fast
 
@@ -63,135 +62,48 @@ A broken environment must be discovered at **startup**, not at first packet.
 The crate exposes its environment checks as a single call, and every host is
 required to run it before the first network operation:
 
-- **Rust hosts:** `paxe::startup_check()` — runs `sodium_init`, the ABI size
-  check, and the AES-256-GCM hardware requirement; returns the linked
-  library's version string. Cheap and idempotent.
+- **Rust hosts:** `paxe::startup_check()` — verifies the AES-256-GCM
+  hardware requirement and returns the backend version string. Cheap and
+  idempotent.
 - **C-ABI hosts (LuaJIT):** `lunet_paxe_init()` runs the same chain; the
   specific failure is retrievable via `lunet_paxe_last_error()`.
 
 The requirement: **treat a startup-check failure as fatal for PAXE.** Refuse
 to enable it; surface the error to the operator verbatim. The failure text
-says what is wrong and what satisfies it (e.g. the linked libsodium lacks the
-ARM crypto-extension path; a build with ARM CE does not, and
-["What the linked sodium must provide"](#what-the-linked-sodium-must-provide)
-names the releases and carries the recipe). There is no silent
-degradation path — that is the point. This is exactly when a wrong linkage
-flavour or a bad distro sodium surfaces: immediately, with a named cause,
-before any traffic flows.
+says what is wrong and what satisfies it (e.g. a CPU without the ARM
+crypto-extension path on aarch64, or without AES-NI + PCLMULQDQ on x86_64).
+There is no silent degradation path — that is the point. A wrong host
+surfaces immediately, with a named cause, before any traffic flows.
 
 ## Dependencies
 
-Zero crate dependencies. Not `libc`, not `zeroize`, not a crypto crate. All cryptography and
-all secure-memory handling come from libsodium via `extern "C"` declarations. The demo binary
-holds the same line: its STOMP and UDP transports are `std::net` and `std::thread` only.
+Three focused crates, each with one job. `aes-gcm` (RustCrypto) is the only
+cipher — AES-256-GCM, wire-identical to the construction it replaces.
+`getrandom` is the only entropy source (OS CSPRNG), used for nonces and
+DEKs. `memguard-rs` provides memory hardening: mlock/VirtualLock (no-swap)
+and volatile zeroization on drop. No `libc`, no `zeroize`, no `subtle`: key
+zeroization is internal and volatile, and the only secret comparison is
+inside the AEAD. The demo binary holds the same line: its STOMP and UDP
+transports are `std::net` and `std::thread` only.
 
-## Two build flavours: self-contained and system-sodium
+## Building
 
-Every release publishes the cdylib in **two flavours**, per platform. They are tradeoffs, and
-this project makes **no recommendation** between them — pick according to how you deploy.
+Self-contained: no system libraries, no build-time linkage, no runtime
+dependency. Any host with the pinned Rust toolchain builds the crate; the
+only environment requirement is the hardware AES-256-GCM path on the CPU,
+which the startup check enforces at run time.
 
-**Self-contained** (default build, default flavour of the release archives): libsodium is
-linked **statically** into the cdylib. The artefact has no runtime dependency; the sodium
-version is exactly the one the build linked.
+    cargo build --release                          # cdylib + staticlib
 
-- Advantages: deploy anywhere with nothing installed; the crypto bytes in the artefact are
-  pinned and reproducible; upgrading libsodium is a deliberate act on your schedule.
-- Costs: security fixes in libsodium reach you only when a new release of this crate is cut
-  **and** you redeploy it. Performance fixes (e.g. new CPU dispatch paths) arrive the same way.
-
-**System-sodium** (`--features sodium-dynamic`; release archives suffixed `-system-sodium`):
-the cdylib links the operating system's libsodium (`libsodium.so.23` / `libsodium.dylib`)
-dynamically.
-
-- Advantages: security and performance fixes land via the OS package update train — no new
-  release of this crate, no redeployment. The soname has been stable since libsodium 1.0.8,
-  so any maintained distro works as the provider.
-- Costs: the host must have libsodium installed, and the cdylib runs on **whatever** the OS
-  provides — an OS build without the hardware AES-256-GCM path (Ubuntu 24.04 and Debian
-  trixie arm64, for instance) fails fast at `init()` rather than silently degrading. You
-  cannot pin the sodium version from here.
-
-The call-overhead difference is negligible: the crate makes two libsodium calls per datagram
-(crypto and nonce generation), each an indirect call of nanoseconds against microseconds of
-actual AES-256-GCM work on the payload. Choose on patch logistics and deployment shape, not
-on speed.
-
-### Building each flavour
-
-`build.rs` needs libsodium on the host either way. The static build needs the **archive**:
-on Unix it reads `pkg-config --libs --static libsodium`; set `PAXE_SODIUM_LIB_DIR` to
-override. On Windows it probes a vcpkg static triplet. The dynamic build needs pkg-config to
-know the system libsodium (`libsodium-dev` / `brew install libsodium`). There is no bundled
-fallback — a missing library fails the build rather than silently linking something else.
-
-    cargo build --release                          # self-contained (static sodium)
-    cargo build --release --features sodium-dynamic  # system-sodium (dynamic)
-
-The `sodium-dynamic` feature is rejected at build time on Windows: there is no system
-libsodium provider there, so the self-contained flavour is the only Windows artefact.
-
-### What the linked sodium must provide
-
-One requirement governs both flavours: the linked libsodium's
-`crypto_aead_aes256gcm_is_available()` must answer **1**, because the codec
-requires the hardware AES-256-GCM path and refuses to run without it. A host
-whose sodium answers 0 fails at `startup_check()` / `lunet_paxe_init()`, by
-design: no weaker cipher is ever substituted. The startup check is what makes
-this a requirement you can test, not a hope you hold.
-
-Having **an** archive is not having the path. The named traps, both hit in
-this family:
-
-- **The distro gap (init refusal).** Ubuntu 24.04 and Debian trixie on arm64
-  ship libsodium **1.0.18**, whose build has no ARM Crypto Extensions path.
-  `libsodium-dev` installs cleanly, the static link succeeds, and every PAXE
-  test then fails at init with `SodiumError::AesGcmUnavailable`. The archive
-  is present; the path is not.
-- **The build gap (compile failure).** libsodium **1.0.20 and 1.0.21** carry
-  the ARM Crypto Extensions path but do not compile under the arm64 GCC in
-  current runners: `crypto_ipcrypt/ipcrypt_armcrypto.c` reinterprets an
-  `int8x16_t` where a `uint8x16_t` is required, and GCC rejects it outright.
-  1.0.22 fixed the signedness upstream.
-
-So the release to require is **1.0.22**: the one that has the path *and*
-builds, and the one Homebrew already ships on macOS. To put it on a Linux
-host (or any host whose sodium you cannot upgrade):
-
-```bash
-VERSION=1.0.22
-SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
-curl -fsSLO "https://download.libsodium.org/libsodium/releases/libsodium-${VERSION}.tar.gz"
-echo "${SHA256}  libsodium-${VERSION}.tar.gz" | sha256sum -c -
-tar xzf "libsodium-${VERSION}.tar.gz" && cd "libsodium-${VERSION}"
-./configure --enable-static --disable-shared --prefix=/tmp/libsodium
-make -j"$(nproc)" && make install
-export PAXE_SODIUM_LIB_DIR=/tmp/libsodium/lib   # build.rs consults this first
-```
-
-`--disable-shared` is load-bearing: with a `.so` beside the `.a`, a "static"
-link can still resolve to the shared object. And a note on the digest:
-libsodium publishes no checksum file at its release index (the
-`SHA256SUMS` URL is a 404), so the digest above is recorded from the tarball
-fetched at that URL, not taken from upstream.
-
-Diagnosing a suspect host is one call, before any traffic flows:
-
-```rust
-paxe::startup_check()   // Err(SodiumError::AesGcmUnavailable) names the host
-```
-
-Consumers carrying working scripts of their own: `uvrr-core`'s
-`scripts/build_libsodium.sh`, and `lua-lunet/lunet`'s
-`contributing/deps/sodium-src.sh` (commit `88b16d1`, where this gap was hit
-and fixed the first time).
+Every release publishes one archive per platform — `paxe-core-<target>.tar.gz`
+(`paxe-core-windows.zip` on Windows) — with identical contents modulo the
+cdylib format.
 
 ## Platform priority
 
-**Linux (amd64 and aarch64) is the release target**, both flavours, tested and published per
-release. macOS is a best-effort lane kept for local development testing. Windows is gated
-best-effort (the self-contained flavour only). The `sodium-dynamic` macOS artefact is
-explicitly non-guaranteed while the project is pre-1.0: it links whatever Homebrew ships at
-build time.
+**Linux (amd64 and aarch64) is the release target**, tested and published per
+release. macOS is a best-effort lane kept for local development testing.
+Windows is gated best-effort.
 
 ## Evidence
 

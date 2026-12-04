@@ -10,8 +10,8 @@
 //! check. See README.md.
 //!
 //! ARCHITECTURE. `KeyStore` is `!Send`/`!Sync` by construction — every
-//! `StoredKey` holds a `NonNull` into guarded libsodium memory — so key
-//! material cannot be shared across threads even if someone wanted to.
+//! `StoredKey` holds a `NonNull` into guarded memory — so key material
+//! cannot be shared across threads even if someone wanted to.
 //! That settles the design: producer threads (one per client connection,
 //! one for the UDP socket, one ticker) feed a single channel, and one core
 //! thread owns the keystore, the store and the pending table and is the
@@ -202,7 +202,7 @@ fn run(config: Config) -> Result<(), String> {
     // AES-256-GCM: PAXE reports that as an error rather than dropping to a
     // software path, and a demo that silently could not encrypt would be
     // worse than one that refuses to start.
-    sodium::init().map_err(|e| format!("libsodium init failed: {e}"))?;
+    sodium::init().map_err(|e| format!("crypto boundary init failed: {e}"))?;
     sodium::require_aes_gcm().map_err(|e| format!("AES-256-GCM hardware path unavailable: {e}"))?;
 
     let epoch = Epoch::new(EPOCH).map_err(|e| e.to_string())?;

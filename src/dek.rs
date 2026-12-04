@@ -74,7 +74,7 @@ impl fmt::Display for SealError {
             Self::NoKey => write!(f, "no PSK installed for the destination peer"),
             Self::EmptyRecipients => write!(f, "fanout needs at least one recipient"),
             Self::DuplicateRecipient(peer) => write!(f, "duplicate fanout recipient {peer}"),
-            Self::Sodium(e) => write!(f, "libsodium failure: {e}"),
+            Self::Sodium(e) => write!(f, "crypto boundary failure: {e}"),
         }
     }
 }
@@ -112,7 +112,7 @@ impl fmt::Display for OpenError {
             Self::AuthFailed => write!(f, "authentication failed"),
             Self::WrongDestination => write!(f, "frame addressed to another node"),
             Self::StandardRejected => write!(f, "standard frame rejected"),
-            Self::Sodium(e) => write!(f, "libsodium failure: {e}"),
+            Self::Sodium(e) => write!(f, "crypto boundary failure: {e}"),
         }
     }
 }
@@ -122,8 +122,8 @@ impl Error for OpenError {}
 struct KeyGuard(Key);
 
 impl KeyGuard {
-    fn random() -> Self {
-        Self(sodium::random_key())
+    fn random() -> Result<Self, SodiumError> {
+        Ok(Self(sodium::random_key()?))
     }
 
     fn from_bytes(bytes: [u8; KEYBYTES]) -> Self {
@@ -204,14 +204,17 @@ pub fn seal_fanout(
     payload: &[u8],
 ) -> Result<Vec<FanoutFrame>, SealError> {
     let selected = select_fanout(store, recipients, payload)?;
-    let envelope_nonces: Vec<Nonce> = recipients.iter().map(|_| sodium::random_nonce()).collect();
+    let envelope_nonces: Vec<Nonce> = recipients
+        .iter()
+        .map(|_| sodium::random_nonce())
+        .collect::<Result<Vec<_>, _>>()?;
     seal_fanout_core(
         store.local_id(),
         selected,
         channel,
         payload,
-        KeyGuard::random(),
-        sodium::random_nonce(),
+        KeyGuard::random()?,
+        sodium::random_nonce()?,
         &envelope_nonces,
     )
 }

@@ -151,8 +151,8 @@ pub enum SealError {
     /// configuration error on SEND (unlike receive, where it is a drop
     /// reason), so it is reportable and distinguishable.
     NoKey,
-    /// libsodium reported a condition its documentation says cannot
-    /// happen. Kept so no path ever has to panic on the impossible.
+    /// The crypto boundary reported a condition its documentation says
+    /// cannot happen. Kept so no path ever has to panic on the impossible.
     Sodium(SodiumError),
 }
 
@@ -170,7 +170,7 @@ impl fmt::Display for SealError {
             SealError::NoKey => {
                 write!(f, "no key installed for the destination peer and epoch")
             }
-            SealError::Sodium(e) => write!(f, "libsodium failure: {e}"),
+            SealError::Sodium(e) => write!(f, "crypto boundary failure: {e}"),
         }
     }
 }
@@ -218,7 +218,7 @@ impl Error for OpenError {}
 ///
 /// Errors are reportable and typed: oversized payload (never truncated),
 /// output buffer too small, no key for the destination, or an impossible
-/// libsodium condition. On every error path `out` is untouched.
+/// crypto-boundary condition. On every error path `out` is untouched.
 pub fn seal(
     store: &KeyStore,
     to_id: u16,
@@ -234,7 +234,7 @@ pub fn seal(
     // of the work lives in [`seal_core`], parameterised on the nonce, so
     // that the `#[cfg(test)]` seam below can reach the identical code path
     // with a supplied nonce while non-test builds contain no such entry.
-    let nonce = sodium::random_nonce();
+    let nonce = sodium::random_nonce()?;
     seal_core(store, to_id, channel, epoch, payload, &nonce, out)
 }
 
@@ -497,8 +497,8 @@ mod tests {
         Epoch::new(bits).expect("test epochs are in range")
     }
 
-    /// Same skip pattern as sodium.rs: Debian trixie arm64 ships a
-    /// libsodium without the ARM crypto-extension path.
+    /// Same skip pattern as sodium.rs: some arm64 hosts lack the ARM
+    /// crypto-extension path.
     fn gcm_or_skip() -> bool {
         sodium::init().expect("init");
         if !sodium::aes_gcm_available() {
