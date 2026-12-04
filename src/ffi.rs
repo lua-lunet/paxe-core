@@ -372,8 +372,8 @@ fn shutdown_state() {
 }
 
 // ---------------------------------------------------------------------------
-// Keystore operations. Keys are addressed by (peer node id, epoch) — no
-// key_id anywhere; the old addressing model did not survive.
+// Keystore operations. Keys are addressed by (peer node id, epoch); there
+// is no key_id anywhere.
 // ---------------------------------------------------------------------------
 
 /// Install a 32-byte per-link key shared with `peer` under `epoch`.
@@ -965,8 +965,7 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (crypto backend {}): {} — see PAXE.md \"Requirements\" \
-             (AES-256-GCM hardware crypto required)",
+            "init failed (crypto backend {}): {} — AES-256-GCM hardware path required",
             crate::crypto::version_string(),
             last_error_string()
         );
