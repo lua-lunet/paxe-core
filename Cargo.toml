@@ -52,7 +52,7 @@ kat = []
 # Lua runtime binds, from an independent foreign-function client.
 ffi-canary = []
 
-# DEPENDENCY POLICY: three focused crates, each with one job, replacing the
+# DEPENDENCY POLICY: two focused crates, each with one job, replacing the
 # former all-in-one dependency (no external crypto library):
 #
 # - `aes-gcm` (RustCrypto): the only cipher — AES-256-GCM, wire-identical

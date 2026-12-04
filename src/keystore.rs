@@ -21,7 +21,7 @@
 //! ## Addressing: `(peer, epoch)`, and the send/receive asymmetry
 //!
 //! Keys are per LINK (per unordered node pair; see PAXE.md "Key
-//! Management"), so the store is indexed by the peer — the OTHER end of
+//! handling"), so the store is indexed by the peer — the OTHER end of
 //! the link — plus a 5-bit epoch. The local node id is configured once at
 //! [`KeyStore::new`] and is implicit in every entry; it is not part of the
 //! key. Which header field supplies the peer differs by direction, and
@@ -40,8 +40,8 @@
 //!
 //! ## Capacity bound
 //!
-//! [`MAX_ENTRIES`] = 1024, explicit and documented (PAXE.md "Key
-//! Management"). That covers a 512-node cluster mid-rotation (two live
+//! [`MAX_ENTRIES`] = 1024, explicit and documented in the module docs.
+//! That covers a 512-node cluster mid-rotation (two live
 //! epochs per peer) or 32 peers holding all 32 epochs each. The bound
 //! also caps wired memory: each entry is one guarded allocation (~one
 //! locked page), so a full store pins roughly 4 MiB of RAM. Exceeding the
@@ -81,7 +81,7 @@
 //!   host) — the kernel then writes no core at all, so no page, guarded
 //!   or not, can disclose material through one. Default on, with
 //!   `LUNET_PAXE_ALLOW_CORE_DUMPS=1` as the documented debugging
-//!   opt-out (see lib.rs and PAXE.md "Security Considerations").
+//!   opt-out (see lib.rs and PAXE.md "Key handling").
 //!
 //! Drop erasure covers normal exit, clear and retirement; the
 //! platform-split mechanisms above cover the crash-without-destructors
@@ -335,7 +335,8 @@ impl KeyStore {
     /// happens AT INSTALL, because the newest epoch is always the current
     /// send epoch; "retire the old epoch" then removes the superseded
     /// key. Numeric epochs are the rotation ordering, so highest ==
-    /// newest by convention (documented in PAXE.md "Lua API"). The
+    /// newest by convention (the numeric ordering is the rotation
+    /// ordering). The
     /// Lua-facing seal takes no epoch parameter precisely so
     /// this rule is the only selection on the send path.
     ///

@@ -11,9 +11,9 @@
 //!
 //! ## What replaced the former all-in-one dependency
 //!
-//! The former all-in-one dependency is gone. Its three jobs moved
-//! to three focused, modern crates — one job each, none of them the
-//! kitchen sink:
+//! The former all-in-one dependency is gone. Its jobs moved to two
+//! focused, modern crates plus direct FFI in this file — one job each,
+//! none of them the kitchen sink:
 //!
 //! - **AES-256-GCM** — RustCrypto `aes-gcm` (v0.11): the only cipher,
 //!   wire-identical to the construction it replaces (12-byte

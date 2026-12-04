@@ -102,11 +102,6 @@ jobs:
         ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && github.event.inputs.ref) || github.ref }}
 
     # rust-toolchain.toml pins the exact toolchain (1.96.0); the runners'
-    # preinstalled rustup auto-installs it from the repo root cwd. No action
-    # needed here — deliberately, so a toolchain drift fails visibly as a
-    # rustup fetch rather than being papered over by a "stable" override.
-
-    # rust-toolchain.toml pins the exact toolchain (1.96.0); the runners'
     # preinstalled rustup auto-installs it from the repo root cwd — but in
     # the minimal profile, which omits rustfmt and clippy. Add the
     # components the gate needs (same as tests/Dockerfile.aes_gcm does).

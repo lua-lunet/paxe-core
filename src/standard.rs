@@ -99,8 +99,8 @@
 //! ## Boundary with DEK mode
 //!
 //! This module is standard mode ONLY. Seal always emits flags with the
-//! DEK bit 0; open rejects any frame whose DEK bit is set. Choosing the
-//! frames to the right open is the reusable-DEK dispatch layer — deliberately
+//! DEK bit 0; open rejects any frame whose DEK bit is set. Routing frames
+//! to the right open is the reusable-DEK dispatch layer — deliberately
 //! not here.
 
 use crate::codec::{self, Flags, Header, Mode, PREFIX_LEN};
@@ -111,15 +111,15 @@ use std::error::Error;
 use std::fmt;
 
 /// Per-frame overhead of a standard frame: 9-byte prefix + 12-byte nonce +
-/// 16-byte tag = 37 (PAXE.md "Standard Frame").
+/// 16-byte tag = 37 (PAXE.md "Standard frame").
 pub const OVERHEAD: usize = PREFIX_LEN + NPUBBYTES + ABYTES;
 
-/// The largest possible UDP datagram (PAXE.md "Limits").
+/// The largest possible UDP datagram (65507 bytes, the UDP ceiling).
 pub const MAX_UDP_DATAGRAM: usize = 65507;
 
-/// Maximum standard-mode plaintext payload: 65507 − 37 = 65470 (PAXE.md
-/// "Limits"). Seal rejects anything larger with a reportable error, never
-/// a truncated length field.
+/// Maximum standard-mode plaintext payload: 65507 − 37 = 65470. Seal
+/// rejects anything larger with a reportable error, never a truncated
+/// length field.
 pub const MAX_PAYLOAD: usize = MAX_UDP_DATAGRAM - OVERHEAD;
 
 /// THE single AAD construction point for both directions — and, via
@@ -254,7 +254,7 @@ fn seal_core(
     nonce: &Nonce,
     out: &mut [u8],
 ) -> Result<usize, SealError> {
-    // Length gate FIRST (module docs, PAXE.md "Limits"): oversized is a
+    // Length gate FIRST (module docs): oversized is a
     // reportable error, never a truncated length field. Because of this
     // check the u16 cast below cannot truncate: MAX_PAYLOAD = 65470 < 65536.
     if payload.len() > MAX_PAYLOAD {
@@ -398,7 +398,7 @@ pub fn open(
     let key = Key::from_borrowed(key_bytes);
 
     // Frame geometry, fixed by the gates above: 9-byte prefix ‖ 12-byte
-    // nonce ‖ declared + 16 bytes of ciphertext-and-tag. Every get() is
+    // nonce ‖ ciphertext + 16-byte tag. Every get() is
     // in bounds by construction (frame.len() == declared + 37 >= 37), and
     // each is mapped anyway, so no path can panic.
     let aad = frame_aad(frame).ok_or(OpenError::Rejected)?;

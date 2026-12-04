@@ -652,7 +652,7 @@ mod tests {
             }
         }
         let bits = LOGGED.with(|m| m.get());
-        assert_eq!(bits, (1u64 << RejectReason::COUNT) - 1, "all eight bits");
+        assert_eq!(bits, (1u64 << RejectReason::COUNT) - 1, "all seven bits");
 
         // Reset scope: entering log_once starts a fresh window...
         set_policy(FailPolicy::LogOnce);

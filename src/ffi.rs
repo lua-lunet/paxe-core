@@ -107,9 +107,11 @@ fn epoch_message(v: u32) -> String {
 }
 
 /// Seal-side channel validation: channels 1-99 are RESERVED for system
-/// traffic (PAXE.md "Channels"); the application API seals on channel 0
-/// and 100 and above only. (Receive-side there is no such gate: `open`
-/// reports whatever channel the authenticated header carries.)
+/// traffic (PAXE.md "Common prefix" carries the channel field; the
+/// reservation itself is a host-side convention); the application API
+/// seals on channel 0 and 100 and above only. (Receive-side there is no
+/// such gate: `open` reports whatever channel the authenticated header
+/// carries.)
 fn check_channel(v: u32) -> Result<u32, String> {
     if (1..=99).contains(&v) {
         return Err(format!(
@@ -281,7 +283,7 @@ fn warn_core_disable_failed(err: &std::io::Error) {
     let msg = format!(
         "[PAXE] WARNING: setrlimit(RLIMIT_CORE, 0) failed ({err}); core dumps are NOT \
          disabled and on macOS a crash can write key material into a core file \
-         (see PAXE.md \"Security Considerations\")\n"
+         (see PAXE.md \"Key handling\")\n"
     );
     let _ = std::io::stderr().write_all(msg.as_bytes());
 }
@@ -480,14 +482,14 @@ pub extern "C" fn lunet_paxe_keystore_clear() -> c_int {
 /// C ABI's only sealing operation; reusable-DEK fanout is Rust API-only. The
 /// frame's `fromId` is the configured local id — never a
 /// parameter, so no caller can spoof a source. The send epoch is the
-/// NEWEST epoch installed for `to_id` (PAXE.md "Rotation": installing a
-/// new epoch switches senders to it); sealing under a retired/absent key
+/// NEWEST epoch installed for `to_id` (installing a new epoch switches
+/// senders to it); sealing under a retired/absent key
 /// is therefore impossible by construction.
 ///
 /// `out` must hold at least `payload_len + 37` bytes; the frame size is written
 /// to `out_len`. An oversized payload is an operational failure naming the
 /// standard-mode maximum
-/// — never a truncated length field (PAXE.md "Limits").
+/// — never a truncated length field.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn lunet_paxe_seal(

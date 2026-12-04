@@ -77,7 +77,7 @@ surfaces immediately, with a named cause, before any traffic flows.
 
 ## Dependencies
 
-Three focused crates, each with one job. `aes-gcm` (RustCrypto) is the only
+Two focused crates, each with one job. `aes-gcm` (RustCrypto) is the only
 cipher — AES-256-GCM, wire-identical to the construction it replaces.
 `getrandom` is the only entropy source (OS CSPRNG), used for nonces and
 DEKs. Memory hardening (mlock/VirtualLock no-swap, volatile zeroization on

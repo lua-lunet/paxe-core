@@ -40,15 +40,15 @@
 //!   counters at the reject point, BEFORE the collapse (see
 //!   [`stats`]); it never crosses the FFI.
 //!
-//! ## Dependency policy: three focused crates
+//! ## Dependency policy: two focused crates + direct FFI
 //!
-//! Three crate dependencies, each with one job: `aes-gcm` (RustCrypto)
-//! for AES-256-GCM, `getrandom` for CSPRNG entropy (nonces and DEKs),
-//! and direct mlock/VirtualLock FFI for memory hardening (no-swap,
-//! volatile zeroization). No `libc`, no `zeroize`, no `subtle`: key
-//! zeroization is internal and volatile (crypto::memzero), and the only
-//! secret comparison is inside the AEAD. See README.md for the full
-//! contract.
+//! Two crate dependencies, each with one job: `aes-gcm` (RustCrypto)
+//! for AES-256-GCM and `getrandom` for CSPRNG entropy (nonces and DEKs).
+//! Memory hardening (mlock/VirtualLock no-swap, volatile zeroization on
+//! drop) is implemented directly in `crypto` via its FFI block. No
+//! `libc`, no `zeroize`, no `subtle`: key zeroization is internal and
+//! volatile (crypto::memzero), and the only secret comparison is inside
+//! the AEAD. See README.md for the full contract.
 //!
 //! Guarded, locked, reliably-zeroed key storage
 //! ([`crypto::GuardedAllocation`]) is exactly where sysadmin-injected
