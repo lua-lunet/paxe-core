@@ -1,18 +1,17 @@
 [package]
 name = "paxe-core"
-version = "0.3.2"
-# Edition 2021, deliberately not 2024: this crate has zero dependencies and
-# needs nothing from the newer edition, and 2021 keeps the toolchain floor
-# low and the unsafe-attribute syntax simple (#[no_mangle], not
-# #[unsafe(no_mangle)]). Matches the conservative toolchain pin in
-# rust-toolchain.toml.
+version = "0.4.0"
+# Edition 2021, deliberately not 2024: this crate needs nothing from the
+# newer edition, and 2021 keeps the toolchain floor low and the unsafe-
+# attribute syntax simple (#[no_mangle], not #[unsafe(no_mangle)]). Matches
+# the conservative toolchain pin in rust-toolchain.toml.
 edition = "2021"
-rust-version = "1.70"
+rust-version = "1.85"
 description = "Sans-io PAXE datagram encryption core (AES-256-GCM, standard and DEK modes, per-link keys) with a C ABI for LuaJIT FFI."
 repository = "https://github.com/lua-lunet/paxe-core"
 license = "MIT"
 readme = "README.md"
-keywords = ["encryption", "aes-gcm", "udp", "libsodium", "sans-io"]
+keywords = ["encryption", "aes-gcm", "udp", "sans-io"]
 categories = [
     "cryptography",
     "network-programming",
@@ -37,15 +36,6 @@ path = "src/bin/six-seven-server/main.rs"
 # its own `lunet_paxe_*` symbols must turn it off.
 default = ["ffi"]
 ffi = []
-# Link the SYSTEM libsodium dynamically instead of the default static
-# archive. Unix only — the build script rejects the feature on Windows,
-# which has no system libsodium provider. The two artefact flavours are
-# published together in every release and the tradeoffs (OS security
-# patches vs a pinned, self-contained build) are documented in README.md;
-# neither is recommended over the other. Whatever the linkage, the
-# first `lunet_paxe_init` verifies the linked library and fails fast on
-# any mismatch, so a wrong distro sodium dies loudly, not silently.
-sodium-dynamic = []
 # Exposes the deterministic (caller-supplied-nonce) seal seams so the
 # integration test in tests/kat_from_json.rs can reproduce the known-answer
 # frames from the JSON fixture. Off by default: the seams are test-only
@@ -62,15 +52,28 @@ kat = []
 # Lua runtime binds, from an independent foreign-function client.
 ffi-canary = []
 
-# DEPENDENCY POLICY: zero crates. Not libc, not zeroize, not secrecy, not a
-# crypto crate. All cryptography AND all secure-memory handling come from
-# libsodium via extern "C" declarations, statically linked into this crate:
-# sodium_malloc/sodium_mlock/sodium_memzero give guarded, locked, reliably
-# zeroed key storage. The demo binary holds the line too — its STOMP and
-# UDP transports are `std::net` and `std::thread` only. This section stays
-# empty by decision, not by accident; do not add entries without owner
-# sign-off.
+# DEPENDENCY POLICY: three focused crates, each with one job, replacing the
+# libsodium kitchen sink (see issues #13/#14/#15, #12):
+#
+# - `aes-gcm` (RustCrypto): the only cipher — AES-256-GCM, wire-identical
+#   to the libsodium construction it replaces (12-byte nonce, 16-byte tag,
+#   combined mode, AAD). NCC-audited; hardware backends are compiled in per
+#   target and the startup check still requires the hardware path (the
+#   fail-fast contract is unchanged).
+# - `getrandom`: the ONLY entropy source (system CSPRNG via the OS). Used
+#   for nonces and DEKs; never mixed into the crypto math.
+# - `memguard-rs`: memory hardening — mlock/VirtualLock (no-swap) and
+#   volatile zeroization on drop, vendored so the Windows/macOS/Linux ×
+#   x86/arm64 platform matrix is not hand-rolled.
+#
+# No `libc`, no `zeroize` crate, no `subtle` crate: the key material
+# zeroization is internal and volatile (memzero), and the only secret
+# comparison is inside the AEAD (constant-time), so no standalone
+# constant-time compare dependency is needed.
 [dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
+getrandom = "0.4"
+memguard-rs = "0.1"
 
 [dev-dependencies]
 
