@@ -13,6 +13,12 @@ Do not use `git reset`, `git stash`, `git rm`, `rm`, or another operation that
 might delete work from the user or other agents. When a soft deletion is
 needed, move the target to the repository's gitignored `.tmp/` directory.
 
+## Output
+
+No shell-like punctuation in anything any process, test, or logger emits:
+plain ASCII only, no parentheses, no em-dashes, no decorative formatting.
+Output is data, not a stage prompt; it must parse cleanly and stay boring.
+
 ## Current-State Documentation
 
 Do not leave issue numbers, pull-request numbers, build-plan item numbers, or
