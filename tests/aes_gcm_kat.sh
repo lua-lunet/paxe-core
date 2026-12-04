@@ -98,8 +98,8 @@ def check(label, got, want):
         print(f"  ok   {label}")
     else:
         print(f"  FAIL {label}")
-        print(f"       got  ({len(got)}): {got.hex()}")
-        print(f"       want ({len(want)}): {want.hex()}")
+        print(f"       got  len {len(got)}: {got.hex()}")
+        print(f"       want len {len(want)}: {want.hex()}")
         failures.append(label)
 
 # === Standard frame ==================================================
@@ -148,7 +148,7 @@ check("fanout prefixes differ before offset 69",
       frames[0][:69] != frames[1][:69], True)
 
 if failures:
-    print(f"\nFAIL: {len(failures)} vector(s) mismatched: {failures}")
+    print(f"\nFAIL: {len(failures)} vectors mismatched: {failures}")
     _sys.exit(1)
 print("\nPASS: all AES-256-GCM vectors match an independent OpenSSL EVP computation")
 PYTHON

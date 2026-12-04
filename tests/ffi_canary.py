@@ -90,9 +90,9 @@ def main():
 
     def configure(node, peer, epoch, key):
         rc = lib.lunet_paxe_set_local_id(U32(node))
-        check(f"set_local_id({node})", rc == RC_OK, f"rc={rc}")
+        check(f"set_local_id {node}", rc == RC_OK, f"rc={rc}")
         rc = lib.lunet_paxe_keystore_set(U32(peer), U32(epoch), key, SIZE(len(key)))
-        check(f"keystore_set(peer={peer}, epoch={epoch})", rc == RC_OK, f"rc={rc}")
+        check(f"keystore_set peer {peer} epoch {epoch}", rc == RC_OK, f"rc={rc}")
 
     check("init", lib.lunet_paxe_init() == RC_OK)
 
@@ -103,7 +103,7 @@ def main():
     rc = lib.lunet_paxe_seal(PAYLOAD, len(PAYLOAD), U32(NODE_B),
                              U32(CHANNEL), out, SIZE(len(out)),
                              ctypes.byref(out_len))
-    check("seal (standard mode, through the ABI)", rc == RC_OK, f"rc={rc}")
+    check("seal standard mode through the ABI", rc == RC_OK, f"rc={rc}")
     frame = out.raw[: out_len.value]
     check("frame carries the payload plus overhead",
           len(frame) == len(PAYLOAD) + 37,  # prefix 9 + nonce 12 + tag 16
@@ -150,7 +150,7 @@ def main():
     check("final shutdown", lib.lunet_paxe_shutdown() == RC_OK)
 
     if failures:
-        print(f"CANARY RED: {failures} check(s) failed")
+        print(f"CANARY RED: {failures} checks failed")
         sys.exit(1)
     print("CANARY GREEN: the C ABI round-trips from an independent client")
 

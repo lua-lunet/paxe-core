@@ -93,7 +93,7 @@ pub const HEADER_LEN: usize = 8;
 pub const FLAGS_OFFSET: usize = HEADER_LEN;
 
 /// Full prefix size: header plus flags byte. This is also the AAD length
-/// (PAXE.md "Associated Data": the authenticated span is bytes 0-8).
+/// (the authenticated span is bytes 0-8; PAXE.md "Standard frame").
 pub const PREFIX_LEN: usize = 9;
 
 /// Bit 0: 0 = standard frame, 1 = DEK frame.
@@ -105,12 +105,12 @@ const DEK_BIT: u8 = 0x01;
 const FIXED_MASK: u8 = 0x06;
 const FIXED_PATTERN: u8 = 0x04;
 
-/// The frame mode selected by flags bit 0 (PAXE.md "Mode Selection").
+/// The frame mode selected by flags bit 0 (PAXE.md "Public behavior").
 /// The constant bits 1-2 are deliberately NOT part of this type or of
 /// [`Flags`]: they are validation-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    /// DEK flag 0: payloads below 64 bytes, 37-byte overhead.
+    /// DEK flag 0: standard one-recipient frame, 37-byte overhead.
     Standard,
     /// Reusable-DEK flag 1: explicit fanout frames, 97-byte overhead.
     Dek,

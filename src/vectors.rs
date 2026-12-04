@@ -11,9 +11,9 @@
 
 #![cfg(test)]
 
+use crate::crypto::{self, KEYBYTES, NPUBBYTES};
 use crate::dek;
 use crate::keystore::{Epoch, KeyStore};
-use crate::sodium::{self, KEYBYTES, NPUBBYTES};
 use crate::standard;
 
 const PSK: [u8; KEYBYTES] = [
@@ -60,7 +60,7 @@ fn ep(value: u8) -> Epoch {
     Epoch::new(value).expect("epoch")
 }
 fn gcm() -> bool {
-    sodium::init().is_ok() && sodium::aes_gcm_available()
+    crypto::init().is_ok() && crypto::aes_gcm_available()
 }
 fn store() -> KeyStore {
     let mut store = KeyStore::new(FROM).expect("store");

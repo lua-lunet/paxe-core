@@ -20,9 +20,9 @@
 
 #![cfg(feature = "kat")]
 
+use paxe::crypto::{self, KEYBYTES, NPUBBYTES};
 use paxe::dek;
 use paxe::keystore::{Epoch, KeyStore};
-use paxe::sodium::{self, KEYBYTES, NPUBBYTES};
 use paxe::standard;
 
 /// The checked-in fixture, embedded at compile time.
@@ -158,7 +158,7 @@ fn ep(v: u8) -> Epoch {
 }
 
 fn gcm_ready() -> bool {
-    sodium::init().is_ok() && sodium::aes_gcm_available()
+    crypto::init().is_ok() && crypto::aes_gcm_available()
 }
 
 #[test]
